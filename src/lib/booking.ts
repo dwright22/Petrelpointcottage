@@ -11,7 +11,8 @@
  * caller passes today's date in.
  */
 
-export const BASE = '/samples/petrel-point';
+/** The site is its own site, so its pages sit at the root of the address. */
+export const BASE = '';
 export const PRICE_LABEL = 'Example price';
 export const PRICES_LABEL = 'Example prices';
 

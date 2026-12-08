@@ -19,6 +19,7 @@ import {
   POLICIES,
   REVIEWS,
   SALTWIND_HREF,
+  STUDIO_URL,
   UNIT_INFO,
   exampleQuote,
   fromLabel,
@@ -43,7 +44,18 @@ describe('Petrel Point Cottages sample data', () => {
 
   it('is in the same made-up town as the restaurant sample', () => {
     expect(BUSINESS.town).toBe('Port Maren');
-    expect(SALTWIND_HREF).toBe('/samples/saltwind-table/');
+    // The restaurant sample is on the studio's own site, so the link to it is a whole address.
+    expect(SALTWIND_HREF).toBe('https://pacelinestudio.com/samples/saltwind-table/');
+    expect(STUDIO_URL).toBe('https://pacelinestudio.com');
+  });
+
+  it('is its own site: every page sits at the root, with nothing under /samples', () => {
+    expect(BASE).toBe('');
+    expect(PAGES[0]).toBe('/');
+    expect(PAGES).toEqual(expect.arrayContaining(['/stay/', '/stay/almond/', '/stay/petrel-house/', '/rates/', '/location/']));
+    expect(unitPath('almond')).toBe('/stay/almond/');
+    for (const path of PAGES) expect(path.startsWith('/samples'), path).toBe(false);
+    for (const link of NAV) expect(link.href.startsWith('/samples'), link.label).toBe(false);
   });
 
   it('lists the ten pages, each inside the sample site and each only once', () => {

@@ -23,7 +23,10 @@ export const BUSINESS = {
 /** The line beside every booking box. The words were agreed with Damion; do not reword them. */
 export const HONESTY_LINE = 'Sample booking. On your site this connects to the booking engine you choose. We never handle cards.';
 
-export const SALTWIND_HREF = '/samples/saltwind-table/';
+/** The studio's own site. This site is not part of it, so every link to it is a whole address. */
+export const STUDIO_URL = 'https://pacelinestudio.com';
+
+export const SALTWIND_HREF = `${STUDIO_URL}/samples/saltwind-table/`;
 
 /* ---------- Pages and the menu ---------- */
 
