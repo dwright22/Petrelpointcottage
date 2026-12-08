@@ -1,21 +1,37 @@
-import '@/styles/site.css';
-import { BuildCheck } from '@/components/BuildCheck';
-import { siteMetadata } from './site-metadata';
+import Link from 'next/link';
+import { Shell } from '@/components/Shell';
+import { BASE, STAY_PATH } from '@/lib/site';
+import { Document } from './document';
+import { pageMetadata, siteViewport } from './site-metadata';
 
-export const metadata = { ...siteMetadata, title: 'Page not found | Petrel Point Cottages' };
+export const metadata = pageMetadata('Page not found | Petrel Point Cottages', 'There is no page at this address. A sample guesthouse site by Paceline Studio.');
+export const viewport = siteViewport;
 
 /**
  * The 404 page for the whole site. It sits outside the three root layouts,
- * so it brings its own html and body and imports the stylesheet itself.
+ * so it brings its own html and body.
  */
 export default function GlobalNotFound() {
   return (
-    <html lang="en">
-      <body className="pp">
-        <BuildCheck heading="Page not found">
-          <p className="mt-2">There is no page at this address.</p>
-        </BuildCheck>
-      </body>
-    </html>
+    <Document bodyClass="pp">
+      <Shell>
+        <section className="pp-pagehead" aria-labelledby="lost-title">
+          <div className="pp-wrap">
+            <h1 id="lost-title" className="pp-display">
+              Page not found
+            </h1>
+            <p className="pp-lead mt-3">There is no page at this address.</p>
+            <p className="pp-hero-actions mt-3">
+              <Link href={`${BASE}/`} prefetch={false} className="pp-btn">
+                Go to the home page
+              </Link>
+              <Link href={STAY_PATH} prefetch={false} className="pp-go">
+                See the places to stay
+              </Link>
+            </p>
+          </div>
+        </section>
+      </Shell>
+    </Document>
   );
 }

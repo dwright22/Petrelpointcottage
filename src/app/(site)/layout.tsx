@@ -1,13 +1,10 @@
 import type { ReactNode } from 'react';
-import '@/styles/site.css';
-import { siteMetadata } from '../site-metadata';
+import { Document } from '../document';
+import { siteViewport } from '../site-metadata';
 
-export const metadata = siteMetadata;
+export const viewport = siteViewport;
 
+/** Stay, Rates and Location: the plain pages. */
 export default function SiteLayout({ children }: { children: ReactNode }) {
-  return (
-    <html lang="en">
-      <body className="pp">{children}</body>
-    </html>
-  );
+  return <Document bodyClass="pp">{children}</Document>;
 }
