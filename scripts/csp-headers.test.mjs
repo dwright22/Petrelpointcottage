@@ -283,9 +283,21 @@ describe('buildHeadersFile', () => {
   it('accepts exactly 100 rules and refuses 101', () => {
     // Two rules are fixed (the catch-all and the build-file cache rule).
     const many = (count) => Array.from({ length: count }, (_, i) => ({ route: `/p${i}/`, hashes: [] }));
-    const ok = buildHeadersFile({ pages: many(LIMITS.maxRules - 2), fallbackHashes: [] });
+    const ok = buildHeadersFile({ pages: many(LIMITS.maxRules - 2), fallbackHashes });
     expect(blocks(ok)).toHaveLength(LIMITS.maxRules);
-    expect(() => buildHeadersFile({ pages: many(LIMITS.maxRules - 1), fallbackHashes: [] })).toThrow(/100|rules/i);
+    expect(() => buildHeadersFile({ pages: many(LIMITS.maxRules - 1), fallbackHashes })).toThrow(/100|rules/i);
+  });
+
+  it('writes no rule for a page whose policy is the same as the fallback', () => {
+    // The export holds copies of the 404 page (404/index.html, _not-found/index.html).
+    const withCopies = [...pages, { route: '/404/', hashes: [...fallbackHashes] }, { route: '/_not-found/', hashes: [...fallbackHashes] }];
+    expect(buildHeadersFile({ pages: withCopies, fallbackHashes })).toBe(text());
+  });
+
+  it('still writes a page that differs from the fallback only in hash order', () => {
+    const [a, b] = [fakeHash(1), fakeHash(2)];
+    const file = buildHeadersFile({ pages: [{ route: '/', hashes: [b, a] }], fallbackHashes: [a, b] });
+    expect(blocks(file).map((block) => block.path)).toEqual(['/*', '/', '/_next/static/*']);
   });
 
   it('works with no pages at all', () => {

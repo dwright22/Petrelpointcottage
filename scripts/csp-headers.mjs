@@ -171,13 +171,17 @@ export function buildHeadersFile({ pages, fallbackHashes } = {}) {
     seen.add(page.route);
   }
 
+  const fallbackCsp = buildCsp(fallbackHashes);
   const rules = [
-    { path: CATCH_ALL, lines: [`Content-Security-Policy: ${buildCsp(fallbackHashes)}`, ...SECURITY_HEADERS] },
-    ...[...pages]
+    { path: CATCH_ALL, lines: [`Content-Security-Policy: ${fallbackCsp}`, ...SECURITY_HEADERS] },
+    ...pages
+      .map((page) => ({ route: page.route, csp: buildCsp(page.hashes) }))
+      // A page whose policy equals the fallback already gets it from the catch-all rule.
+      .filter((page) => page.csp !== fallbackCsp)
       .sort((a, b) => (a.route < b.route ? -1 : a.route > b.route ? 1 : 0))
       .map((page) => ({
         path: page.route,
-        lines: ['! Content-Security-Policy', `Content-Security-Policy: ${buildCsp(page.hashes)}`],
+        lines: ['! Content-Security-Policy', `Content-Security-Policy: ${page.csp}`],
       })),
     ...CACHE_RULES,
   ];
