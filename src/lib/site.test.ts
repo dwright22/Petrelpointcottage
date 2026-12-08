@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DIRECT_LABEL, MIN_NIGHTS, UNITS, unit } from './booking';
 import * as site from './site';
+import { PHOTO_IDS } from './photos';
 import {
   AIRPORT,
   BASE,
@@ -126,8 +127,12 @@ describe('Petrel Point Cottages sample data', () => {
       expect(photo.pexels, id).toMatch(/^https:\/\/www\.pexels\.com\/photo\/[a-z0-9-]*\d{7}\/$/);
       pages.add(photo.pexels);
     }
-    expect(Object.keys(PHOTOS)).toHaveLength(23);
-    expect(pages.size).toBe(23);
+    expect(Object.keys(PHOTOS)).toHaveLength(21);
+    expect(pages.size).toBe(21);
+  });
+
+  it('lists exactly the photos that were ported (L2)', () => {
+    expect(Object.keys(PHOTOS).sort()).toEqual([...PHOTO_IDS].sort());
   });
 
   it('has the two sea photos of the design round, and not the one with a sign that can be read', () => {

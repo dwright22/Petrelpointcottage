@@ -71,10 +71,6 @@ export const PHOTOS = {
     alt: 'A long, low villa with a row of weathered French doors, woven loungers and glass lanterns beside the pool.',
     pexels: pexels('sun-loungers-near-the-swimming-pool-9116586'),
   },
-  terrace: {
-    alt: 'Woven loungers with pale blue cushions lined up along the terrace, under iron lantern brackets.',
-    pexels: pexels('sun-loungers-near-the-swimming-pool-9116589'),
-  },
   pool: {
     alt: 'A green tiled pool edged with palms and pink bougainvillea, with a wooden bench and loungers.',
     pexels: pexels('swimming-pool-area-surrounded-with-plants-9116768'),
@@ -86,10 +82,6 @@ export const PHOTOS = {
   lounge: {
     alt: 'Woven outdoor sofas with linen cushions around a low table in dappled shade.',
     pexels: pexels('9116590'),
-  },
-  hammock: {
-    alt: 'A woven rope hammock hung on a tiled veranda, with a rattan chair and palms behind.',
-    pexels: pexels('hanging-woven-hammock-in-a-veranda-8681467'),
   },
   path: {
     alt: 'A boardwalk path with low lanterns on both sides, leading through tall bamboo.',
