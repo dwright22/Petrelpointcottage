@@ -8,19 +8,15 @@ export function Footer() {
       <div className="pp-wrap grid gap-5 pt-8 md:grid-cols-2 lg:grid-cols-4">
         <div>
           <p className="pp-footer-name">{BUSINESS.name}</p>
-          <p className="pp-muted mt-2">Six places to stay on the point at {BUSINESS.town}.</p>
+          <p className="pp-muted mt-2">{`Six places to stay on the point at ${BUSINESS.town}.`}</p>
           <p className="mt-2">
             <span className="pp-sun">{DIRECT_LABEL}</span>
           </p>
         </div>
         <div>
           <h2>Find us</h2>
-          <p>
-            {BUSINESS.street}, {BUSINESS.town}
-          </p>
-          <p className="pp-muted">
-            {AIRPORT.minutes} minutes from {AIRPORT.name}
-          </p>
+          <p>{`${BUSINESS.street}, ${BUSINESS.town}`}</p>
+          <p className="pp-muted">{`${AIRPORT.minutes} minutes from ${AIRPORT.name}`}</p>
           <p>
             <a href={BUSINESS.phoneHref} className="pp-link pp-footer-tel">
               {BUSINESS.phone}
@@ -29,10 +25,10 @@ export function Footer() {
         </div>
         <div>
           <h2>Your stay</h2>
-          <p>Check-in from {BUSINESS.checkIn}</p>
-          <p>Check-out by {BUSINESS.checkOut}</p>
+          <p>{`Check-in from ${BUSINESS.checkIn}`}</p>
+          <p>{`Check-out by ${BUSINESS.checkOut}`}</p>
           <p className="pp-muted">
-            Dinner at{' '}
+            {'Dinner at '}
             <a href={SALTWIND_HREF} className="pp-link">
               Saltwind Table
             </a>
@@ -57,8 +53,7 @@ export function Footer() {
           </ul>
         </nav>
         <p className="pp-muted text-xs md:col-span-2 lg:col-span-4">
-          {BUSINESS.name} is a made-up business. The places to stay, prices, policies, reviews, address and phone number are samples, and no booking
-          is taken here.
+          {`${BUSINESS.name} is a made-up business. The places to stay, prices, policies, reviews, address and phone number are samples, and no booking is taken here.`}
         </p>
       </div>
     </footer>

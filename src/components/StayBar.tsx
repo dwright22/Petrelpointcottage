@@ -10,7 +10,7 @@ export function StayBar({ home }: { home: Unit }) {
   return (
     <div className="pp-bar" data-stay-bar="">
       <p>
-        <strong data-bar-main="">From {moneyLabel(lowest)} a night</strong>
+        <strong data-bar-main="">{`From ${moneyLabel(lowest)} a night`}</strong>
         <small data-bar-sub="">{PRICE_LABEL}</small>
       </p>
       <a href="#book" className="pp-btn pp-btn-sm" data-bar-go="">

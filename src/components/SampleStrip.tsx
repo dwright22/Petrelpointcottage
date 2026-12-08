@@ -10,8 +10,9 @@ export function SampleStrip() {
     <aside className="sample-strip on-dark" aria-label="About this sample site">
       <div className="pp-wrap sample-strip-row">
         <p>
-          Sample site by <a href={`${STUDIO_URL}/#work`}>Paceline Studio</a>.{' '}
-          <span className="sample-strip-more">{BUSINESS.name} is a made-up business.</span>
+          Sample site by <a href={`${STUDIO_URL}/#work`}>Paceline Studio</a>
+          {'. '}
+          <span className="sample-strip-more">{`${BUSINESS.name} is a made-up business.`}</span>
         </p>
         <a href={BOOK_CALL_URL} className="btn btn-cream btn-sm">
           Book a free call

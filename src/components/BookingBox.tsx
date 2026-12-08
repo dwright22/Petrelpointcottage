@@ -16,10 +16,11 @@ export function BookingBox({ home }: { home: Unit }) {
   return (
     <section className="pp-box" id="book" aria-labelledby="book-title" data-plan="" data-stay-box="" data-unit={home.id}>
       <h2 id="book-title" className="pp-subtitle">
-        <span data-plain-only="">Rates for {home.name}</span>
+        <span data-plain-only="">{`Rates for ${home.name}`}</span>
       </h2>
       <p className="pp-box-price mt-2">
-        {moneyLabel(lowest)} <small>a night, or more in high season</small>
+        {`${moneyLabel(lowest)} `}
+        <small>a night, or more in high season</small>
       </p>
       <p className="mt-1">
         <span className="pp-tag">{PRICES_LABEL}</span>
@@ -33,7 +34,7 @@ export function BookingBox({ home }: { home: Unit }) {
                 {season.name}
                 <small>{season.dates}</small>
               </dt>
-              <dd>{moneyLabel(home.rate[season.id])} a night</dd>
+              <dd>{`${moneyLabel(home.rate[season.id])} a night`}</dd>
             </div>
           ))}
           <div>
@@ -49,13 +50,13 @@ export function BookingBox({ home }: { home: Unit }) {
           </div>
           <div>
             <dt>Shortest stay</dt>
-            <dd>{MIN_NIGHTS} nights</dd>
+            <dd>{`${MIN_NIGHTS} nights`}</dd>
           </div>
         </dl>
         <p className="mt-3">
           <span className="pp-sun">{DIRECT_LABEL}</span>
         </p>
-        <p className="pp-muted mt-1 text-sm">The saving comes off every night. {CLEANING_NOTE}</p>
+        <p className="pp-muted mt-1 text-sm">{`The saving comes off every night. ${CLEANING_NOTE}`}</p>
       </div>
 
       {/* The fields have no name and the button is off in the markup, so nothing can be sent. */}
@@ -84,17 +85,19 @@ export function BookingBox({ home }: { home: Unit }) {
 
       <p className="pp-honest mt-3">{HONESTY_LINE}</p>
       <p className="mt-2 text-sm">
-        Questions about dates? Call{' '}
+        {'Questions about dates? Call '}
         <a href={BUSINESS.phoneHref} className="pp-link">
           {BUSINESS.phone}
-        </a>{' '}
-        (a sample number).
+        </a>
+        {' (a sample number).'}
       </p>
       <p>
         <Link href={RATES_PATH} prefetch={false} className="pp-go">
           Rates and policies
         </Link>
       </p>
+      {/* Always in the box, so words the planner puts in it later are read out. */}
+      <p className="pp-sr" role="status" aria-live="polite" data-live=""></p>
     </section>
   );
 }

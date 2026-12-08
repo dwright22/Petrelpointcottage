@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 
 /** The HTML a server component gives, as one string, for the unit tests. */
 export function html(element: ReactElement): string {
@@ -25,4 +25,16 @@ export function words(text: string): string {
     .replaceAll('&quot;', '"')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * The places where a run of words was written as more than one piece of text.
+ * React keeps each piece as its own text node, and a browser can shape the
+ * letters either side of the join a hair differently from one unbroken run,
+ * so pages write each run as one string. Each place is given with the words
+ * around it.
+ */
+export function splitText(element: ReactElement): string[] {
+  const text = renderToString(element);
+  return [...text.matchAll(/<!-- -->/g)].map((found) => text.slice(Math.max(0, found.index - 50), found.index + 50));
 }

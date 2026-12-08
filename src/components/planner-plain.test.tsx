@@ -71,6 +71,10 @@ describe('BookingBox, plain', () => {
     expect(box).toContain('<p><a class="pp-go" href="/rates/">Rates and policies</a></p>');
   });
 
+  it('ends with the line that is read out, in the box from the start and empty, so words put in it later are spoken', () => {
+    expect(box.endsWith('<p class="pp-sr" role="status" aria-live="polite" data-live=""></p></section>')).toBe(true);
+  });
+
   it('shows nothing that needs the planner', () => {
     expect(box).not.toMatch(/data-enhanced-only|data-cal|data-guests|data-price|data-done|Your request is in/);
   });

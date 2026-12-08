@@ -24,7 +24,7 @@ export function StayFinder({ headingId, scriptOnly = false }: StayFinderProps) {
           <span data-plain-only="">Start with a place</span>
         </h2>
         <p className="pp-muted mt-2" data-plain-only="">
-          Pick one to see its photos and its rates. The shortest stay is {MIN_NIGHTS} nights.
+          {`Pick one to see its photos and its rates. The shortest stay is ${MIN_NIGHTS} nights.`}
         </p>
         <p className="mt-2">
           <span className="pp-tag">{PRICES_LABEL}</span>

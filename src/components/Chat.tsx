@@ -20,7 +20,7 @@ export function Chat() {
           <strong>Sample button.</strong> On a real site this opens WhatsApp with the owner&apos;s number, so a guest can ask a question before
           booking.
         </p>
-        <p>Here it sends nothing. The sample phone number is {BUSINESS.phone}.</p>
+        <p>{`Here it sends nothing. The sample phone number is ${BUSINESS.phone}.`}</p>
       </div>
     </details>
   );
