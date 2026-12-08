@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { formatManifest, photoRefs, planPort, portPhotos, webpSize } from './port-photos.mjs';
+import { contentTag, formatManifest, photoRefs, planPort, portPhotos, webpSize } from './port-photos.mjs';
 
 const le16 = (n) => [n & 0xff, (n >> 8) & 0xff];
 const le24 = (n) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff];
@@ -159,6 +160,27 @@ describe('photoRefs', () => {
   });
 });
 
+/** The eight letters a file's own bytes give its name. */
+const tag = (bytes) => createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+/** The name a cut is served under: its photo, its width, and the tag of its bytes. */
+const named = (id, width, bytes) => `petrel-${id}-${width}.${tag(bytes)}.webp`;
+
+describe('contentTag', () => {
+  it('is the first eight letters of the sha256 of the bytes', () => {
+    expect(contentTag(Buffer.from('abc'))).toBe('ba7816bf');
+    expect(contentTag(new Uint8Array())).toBe('e3b0c442');
+  });
+
+  it('changes when one byte changes, and not otherwise', () => {
+    expect(contentTag(lossy(800, 1200))).toBe(contentTag(lossy(800, 1200)));
+    expect(contentTag(lossy(800, 1200))).not.toBe(contentTag(lossy(800, 1200, 7)));
+  });
+
+  it.each([[null], [undefined], ['abc'], [42], [{}]])('refuses %j, which is not bytes', (value) => {
+    expect(() => contentTag(value)).toThrow(TypeError);
+  });
+});
+
 /** A made-up site: two pages, three photos, and the bytes of every file by name. */
 function site() {
   const pages = [
@@ -193,16 +215,16 @@ function site() {
 }
 
 describe('planPort', () => {
-  it('names each file by its photo and its width', () => {
-    const { pages, read } = site();
+  it('names each file by its photo, its width and the tag of its bytes, so a changed photo gets a new address', () => {
+    const { pages, read, bytes } = site();
     expect(planPort(pages, read).copies).toEqual([
-      { from: 'petrel-garden-bed.ccc_1.webp', to: 'petrel-garden-bed-360.webp', id: 'garden-bed', width: 360 },
-      { from: 'petrel-garden-bed.ccc_2.webp', to: 'petrel-garden-bed-800.webp', id: 'garden-bed', width: 800 },
-      { from: 'petrel-garden-bed.ccc_3.webp', to: 'petrel-garden-bed-1200.webp', id: 'garden-bed', width: 1200 },
-      { from: 'petrel-hero.aaa_1.webp', to: 'petrel-hero-360.webp', id: 'hero', width: 360 },
-      { from: 'petrel-hero.aaa_2.webp', to: 'petrel-hero-1600.webp', id: 'hero', width: 1600 },
-      { from: 'petrel-pool.bbb_1.webp', to: 'petrel-pool-360.webp', id: 'pool', width: 360 },
-      { from: 'petrel-pool.bbb_2.webp', to: 'petrel-pool-800.webp', id: 'pool', width: 800 },
+      { from: 'petrel-garden-bed.ccc_1.webp', to: named('garden-bed', 360, bytes['petrel-garden-bed.ccc_1.webp']), id: 'garden-bed', width: 360 },
+      { from: 'petrel-garden-bed.ccc_2.webp', to: named('garden-bed', 800, bytes['petrel-garden-bed.ccc_2.webp']), id: 'garden-bed', width: 800 },
+      { from: 'petrel-garden-bed.ccc_3.webp', to: named('garden-bed', 1200, bytes['petrel-garden-bed.ccc_3.webp']), id: 'garden-bed', width: 1200 },
+      { from: 'petrel-hero.aaa_1.webp', to: named('hero', 360, bytes['petrel-hero.aaa_1.webp']), id: 'hero', width: 360 },
+      { from: 'petrel-hero.aaa_2.webp', to: named('hero', 1600, bytes['petrel-hero.aaa_2.webp']), id: 'hero', width: 1600 },
+      { from: 'petrel-pool.bbb_1.webp', to: named('pool', 360, bytes['petrel-pool.bbb_1.webp']), id: 'pool', width: 360 },
+      { from: 'petrel-pool.bbb_2.webp', to: named('pool', 800, bytes['petrel-pool.bbb_2.webp']), id: 'pool', width: 800 },
     ]);
   });
 
@@ -212,14 +234,14 @@ describe('planPort', () => {
     expect(linked?.width).toBe(1200);
   });
 
-  it('writes down each photo, its size and its cuts, in order', () => {
-    const { pages, read } = site();
+  it('writes down each photo, its size, its cuts and the tag of each cut, in order', () => {
+    const { pages, read, bytes } = site();
     const { manifest } = planPort(pages, read);
     expect(manifest).toEqual({
       photos: {
-        'garden-bed': { width: 1600, height: 1067, cuts: [360, 800, 1200] },
-        hero: { width: 1600, height: 1067, cuts: [360, 1600] },
-        pool: { width: 1000, height: 1500, cuts: [360, 800] },
+        'garden-bed': { width: 1600, height: 1067, cuts: [360, 800, 1200], tags: ['ccc_1', 'ccc_2', 'ccc_3'].map((part) => tag(bytes[`petrel-garden-bed.${part}.webp`])) },
+        hero: { width: 1600, height: 1067, cuts: [360, 1600], tags: ['aaa_1', 'aaa_2'].map((part) => tag(bytes[`petrel-hero.${part}.webp`])) },
+        pool: { width: 1000, height: 1500, cuts: [360, 800], tags: ['bbb_1', 'bbb_2'].map((part) => tag(bytes[`petrel-pool.${part}.webp`])) },
       },
     });
     expect(Object.keys(manifest.photos)).toEqual(['garden-bed', 'hero', 'pool']);
@@ -239,19 +261,19 @@ describe('planPort', () => {
     expect(() => planPort(pages, (file) => bytes[file])).toThrow(/petrel-pool\.bbb_2\.webp.*800.*799/);
   });
 
-  it('refuses two different files that would take one name', () => {
+  it('refuses two different files for one cut of one photo', () => {
     const { pages, bytes } = site();
     pages.push({ name: 'rates/index.html', html: '<img srcset="/_astro/petrel-pool.zzz_9.webp 800w" width="1000" height="1500">' });
     bytes['petrel-pool.zzz_9.webp'] = lossy(800, 1200, 7);
-    expect(() => planPort(pages, (file) => bytes[file])).toThrow(/petrel-pool-800\.webp.*petrel-pool\.bbb_2\.webp.*petrel-pool\.zzz_9\.webp/);
+    expect(() => planPort(pages, (file) => bytes[file])).toThrow(/pool.*800.*petrel-pool\.bbb_2\.webp.*petrel-pool\.zzz_9\.webp/);
   });
 
-  it('takes two files of one name when they are the same bytes', () => {
+  it('takes two files for one cut when they are the same bytes', () => {
     const { pages, bytes } = site();
     pages.push({ name: 'rates/index.html', html: '<img srcset="/_astro/petrel-pool.zzz_9.webp 800w" width="1000" height="1500">' });
     bytes['petrel-pool.zzz_9.webp'] = lossy(800, 1200);
-    const pool = planPort(pages, (file) => bytes[file]).copies.filter((copy) => copy.to === 'petrel-pool-800.webp');
-    expect(pool).toEqual([{ from: 'petrel-pool.bbb_2.webp', to: 'petrel-pool-800.webp', id: 'pool', width: 800 }]);
+    const pool = planPort(pages, (file) => bytes[file]).copies.filter((copy) => copy.id === 'pool' && copy.width === 800);
+    expect(pool).toEqual([{ from: 'petrel-pool.bbb_2.webp', to: named('pool', 800, bytes['petrel-pool.bbb_2.webp']), id: 'pool', width: 800 }]);
   });
 
   it('refuses a photo whose size no page gives', () => {
@@ -286,20 +308,26 @@ describe('planPort', () => {
 describe('formatManifest', () => {
   it('writes one photo to a line, ending with a line break', () => {
     const { pages, read } = site();
-    const text = formatManifest(planPort(pages, read).manifest);
+    const text = formatManifest({
+      photos: {
+        'garden-bed': { width: 1600, height: 1067, cuts: [360, 800, 1200], tags: ['0a1b2c3d', '4e5f6071', '8293a4b5'] },
+        hero: { width: 1600, height: 1067, cuts: [360, 1600], tags: ['c6d7e8f9', '00112233'] },
+        pool: { width: 1000, height: 1500, cuts: [360, 800], tags: ['44556677', '8899aabb'] },
+      },
+    });
     expect(text).toBe(
       [
         '{',
         '  "photos": {',
-        '    "garden-bed": { "width": 1600, "height": 1067, "cuts": [360, 800, 1200] },',
-        '    "hero": { "width": 1600, "height": 1067, "cuts": [360, 1600] },',
-        '    "pool": { "width": 1000, "height": 1500, "cuts": [360, 800] }',
+        '    "garden-bed": { "width": 1600, "height": 1067, "cuts": [360, 800, 1200], "tags": ["0a1b2c3d", "4e5f6071", "8293a4b5"] },',
+        '    "hero": { "width": 1600, "height": 1067, "cuts": [360, 1600], "tags": ["c6d7e8f9", "00112233"] },',
+        '    "pool": { "width": 1000, "height": 1500, "cuts": [360, 800], "tags": ["44556677", "8899aabb"] }',
         '  }',
         '}',
         '',
       ].join('\n'),
     );
-    expect(JSON.parse(text)).toEqual(planPort(pages, read).manifest);
+    expect(formatManifest(planPort(pages, read).manifest)).toBe(formatManifest(JSON.parse(formatManifest(planPort(pages, read).manifest))));
   });
 });
 
@@ -336,17 +364,20 @@ describe('portPhotos', () => {
   it('copies the cuts under their new names, and nothing else', () => {
     const { astroDir, repoDir, bytes } = onDisk();
     portPhotos({ astroDir, repoDir });
-    expect(readdirSync(join(repoDir, 'public/photos')).sort()).toEqual([
-      'petrel-garden-bed-1200.webp',
-      'petrel-garden-bed-360.webp',
-      'petrel-garden-bed-800.webp',
-      'petrel-hero-1600.webp',
-      'petrel-hero-360.webp',
-      'petrel-pool-360.webp',
-      'petrel-pool-800.webp',
-    ]);
-    expect(readFileSync(join(repoDir, 'public/photos/petrel-garden-bed-1200.webp'))).toEqual(bytes['petrel-garden-bed.ccc_3.webp']);
-    expect(readFileSync(join(repoDir, 'public/photos/petrel-pool-800.webp'))).toEqual(bytes['petrel-pool.bbb_2.webp']);
+    expect(readdirSync(join(repoDir, 'public/photos')).sort()).toEqual(
+      [
+        named('garden-bed', 1200, bytes['petrel-garden-bed.ccc_3.webp']),
+        named('garden-bed', 360, bytes['petrel-garden-bed.ccc_1.webp']),
+        named('garden-bed', 800, bytes['petrel-garden-bed.ccc_2.webp']),
+        named('hero', 1600, bytes['petrel-hero.aaa_2.webp']),
+        named('hero', 360, bytes['petrel-hero.aaa_1.webp']),
+        named('pool', 360, bytes['petrel-pool.bbb_1.webp']),
+        named('pool', 800, bytes['petrel-pool.bbb_2.webp']),
+      ].sort(),
+    );
+    const big = bytes['petrel-garden-bed.ccc_3.webp'];
+    expect(readFileSync(join(repoDir, 'public/photos', named('garden-bed', 1200, big)))).toEqual(big);
+    expect(readFileSync(join(repoDir, 'public/photos', named('pool', 800, bytes['petrel-pool.bbb_2.webp'])))).toEqual(bytes['petrel-pool.bbb_2.webp']);
   });
 
   it('keeps the photo each cut was made from outside the folder the site serves, and only for photos in use', () => {
@@ -358,10 +389,10 @@ describe('portPhotos', () => {
   });
 
   it('writes the list of photos', () => {
-    const { astroDir, repoDir } = onDisk();
+    const { astroDir, repoDir, bytes } = onDisk();
     portPhotos({ astroDir, repoDir });
     const text = readFileSync(join(repoDir, 'src/lib/photos.manifest.json'), 'utf8');
-    expect(JSON.parse(text).photos.pool).toEqual({ width: 1000, height: 1500, cuts: [360, 800] });
+    expect(JSON.parse(text).photos.pool).toEqual({ width: 1000, height: 1500, cuts: [360, 800], tags: [tag(bytes['petrel-pool.bbb_1.webp']), tag(bytes['petrel-pool.bbb_2.webp'])] });
     expect(text).toBe(formatManifest(JSON.parse(text)));
   });
 
@@ -380,6 +411,25 @@ describe('portPhotos', () => {
     expect(existsSync(join(repoDir, 'public/photos/petrel-hammock-800.webp'))).toBe(false);
     expect(existsSync(join(repoDir, 'assets/source/petrel-hammock.jpg'))).toBe(false);
     expect(existsSync(join(repoDir, 'public/photos/keep-me.txt'))).toBe(true);
+  });
+
+  it('clears out the earlier file of a photo that has changed, and files under the old plain names', () => {
+    const { astroDir, repoDir, bytes } = onDisk();
+    put(join(repoDir, 'public/photos/petrel-pool-800.webp'), bytes['petrel-pool.bbb_2.webp']);
+    put(join(repoDir, 'public/photos/petrel-pool-800.00000000.webp'), lossy(800, 1200, 3));
+    const done = portPhotos({ astroDir, repoDir });
+    expect(done.removed).toEqual(['public/photos/petrel-pool-800.00000000.webp', 'public/photos/petrel-pool-800.webp']);
+    expect(readdirSync(join(repoDir, 'public/photos')).filter((name) => name.startsWith('petrel-pool-800'))).toEqual([named('pool', 800, bytes['petrel-pool.bbb_2.webp'])]);
+  });
+
+  it('writes the new files before it takes any old one away', () => {
+    const { astroDir, repoDir } = onDisk();
+    put(join(repoDir, 'public/photos/petrel-hammock-800.webp'), lossy(800, 533));
+    // The list cannot be written: a folder is in its place. The run fails after the photos are written.
+    mkdirSync(join(repoDir, 'src/lib/photos.manifest.json'), { recursive: true });
+    expect(() => portPhotos({ astroDir, repoDir })).toThrow();
+    expect(existsSync(join(repoDir, 'public/photos/petrel-hammock-800.webp'))).toBe(true);
+    expect(readdirSync(join(repoDir, 'public/photos'))).toHaveLength(8);
   });
 
   it('gives the same result when run twice', () => {
