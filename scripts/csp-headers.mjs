@@ -1,0 +1,237 @@
+// Builds out/_headers after `next build`.
+//
+// A static export has inline scripts (React's hydration data) and a static
+// host cannot issue nonces. So each page gets its own Content-Security-Policy
+// listing the sha256 hash of every inline script on that page. Nothing else
+// inline is allowed: no 'unsafe-inline', no inline styles.
+//
+// The functions are pure and tested in csp-headers.test.mjs. The file only
+// touches the disk when run directly: `node scripts/csp-headers.mjs [outDir]`.
+
+import { createHash } from 'node:crypto';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// Cloudflare Pages limits for a _headers file: "You may define up to 100
+// header rules. Each line in the _headers file has a 2,000 character limit.
+// The entire line, including spacing, header name, and value, counts towards
+// this limit."
+// https://developers.cloudflare.com/pages/configuration/headers/ (read 2026-12-08)
+export const LIMITS = Object.freeze({ maxRules: 100, maxLineLength: 2000 });
+
+const SECURITY_HEADERS = [
+  'X-Content-Type-Options: nosniff',
+  'X-Frame-Options: DENY',
+  'Referrer-Policy: strict-origin-when-cross-origin',
+  'Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  'Cross-Origin-Opener-Policy: same-origin',
+  'Strict-Transport-Security: max-age=31536000',
+  // A sample site for a made-up business: keep it out of search engines.
+  'X-Robots-Tag: noindex',
+];
+
+const CACHE_RULES = [{ path: '/_next/static/*', lines: ['Cache-Control: public, max-age=31536000, immutable'] }];
+
+const CATCH_ALL = '/*';
+const INDENT = '  ';
+
+// One <script ...>...</script> element. Attributes may be bare, or quoted with
+// either quote, and a quoted value may contain ">".
+const SCRIPT_ELEMENT = /<script((?:\s+[^\s"'>=/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*\/?>([\s\S]*?)<\/script\s*>/gi;
+const ATTRIBUTE = /([^\s"'>=/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+
+// Script types a browser checks against script-src. Everything else is a data
+// block that never runs (application/json, application/ld+json, and so on).
+const CHECKED_TYPES = new Set([
+  '',
+  'module',
+  'importmap',
+  'speculationrules',
+  'text/javascript',
+  'application/javascript',
+  'text/ecmascript',
+  'application/ecmascript',
+  'application/x-javascript',
+  'text/jscript',
+  'text/livescript',
+  'text/x-javascript',
+  'text/x-ecmascript',
+  'application/x-ecmascript',
+  'text/javascript1.0',
+  'text/javascript1.1',
+  'text/javascript1.2',
+  'text/javascript1.3',
+  'text/javascript1.4',
+  'text/javascript1.5',
+]);
+
+const HASH = /^sha256-[A-Za-z0-9+/]{43}=$/;
+// A plain path: starts with "/", no wildcard, no placeholder, no spaces.
+const ROUTE = /^\/[A-Za-z0-9\-._~/]*$/;
+
+function requireText(value, name) {
+  if (typeof value !== 'string') throw new TypeError(`${name} must be a string`);
+}
+
+function parseAttributes(source) {
+  const attributes = new Map();
+  for (const [, name, double, single, bare] of source.matchAll(ATTRIBUTE)) {
+    const key = name.toLowerCase();
+    // As in a browser, the first of two attributes with the same name wins.
+    if (!attributes.has(key)) attributes.set(key, double ?? single ?? bare ?? '');
+  }
+  return attributes;
+}
+
+/** The body of every inline script in the page that the policy will check, in document order. */
+export function extractInlineScripts(html) {
+  requireText(html, 'html');
+  // A browser turns CRLF and lone CR into LF before it reads the page.
+  const page = html.replace(/\r\n?/g, '\n');
+  const scripts = [];
+  for (const [, attributeSource, body] of page.matchAll(SCRIPT_ELEMENT)) {
+    const attributes = parseAttributes(attributeSource);
+    if (attributes.has('src')) continue;
+    if (!CHECKED_TYPES.has((attributes.get('type') ?? '').trim().toLowerCase())) continue;
+    if (body === '') continue;
+    scripts.push(body);
+  }
+  return scripts;
+}
+
+/** The CSP hash source for one inline script body, without quotes: sha256-<base64>. */
+export function hashScript(text) {
+  requireText(text, 'script text');
+  return `sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}`;
+}
+
+/** One hash per distinct inline script in the page, first seen first. */
+export function inlineScriptHashes(html) {
+  return [...new Set(extractInlineScripts(html).map(hashScript))];
+}
+
+/** The approved policy, with this page's script hashes added to script-src and nowhere else. */
+export function buildCsp(hashes) {
+  if (!Array.isArray(hashes)) throw new TypeError('hashes must be an array');
+  for (const hash of hashes) {
+    if (typeof hash !== 'string' || !HASH.test(hash)) {
+      throw new Error(`Not a sha256 hash source: ${JSON.stringify(hash)}`);
+    }
+  }
+  const scriptSrc = ["'self'", ...hashes.map((hash) => `'${hash}'`)].join(' ');
+  return [
+    "default-src 'none'",
+    `script-src ${scriptSrc}`,
+    "style-src 'self'",
+    "img-src 'self'",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+    'upgrade-insecure-requests',
+  ].join('; ');
+}
+
+/** The address a visitor asks for, from a file path inside the export folder. */
+export function routeForFile(file) {
+  requireText(file, 'file');
+  const path = file.replaceAll('\\', '/');
+  if (!path.endsWith('.html') || path.startsWith('/') || path.split('/').includes('..')) {
+    throw new Error(`Not an html file inside the export folder: ${JSON.stringify(file)}`);
+  }
+  if (path === 'index.html') return '/';
+  if (path.endsWith('/index.html')) return `/${path.slice(0, -'index.html'.length)}`;
+  return `/${path}`;
+}
+
+/**
+ * The text of the _headers file.
+ *
+ * The catch-all rule comes first and carries the fallback policy, which is
+ * what an address with no page gets (the host answers those with 404.html, so
+ * pass the 404 page's hashes). Each page rule then detaches that policy and
+ * sets its own. Without the detach the host would join both values with a
+ * comma, the browser would enforce both policies, and the fallback would block
+ * the page's scripts.
+ */
+export function buildHeadersFile({ pages, fallbackHashes } = {}) {
+  if (!Array.isArray(pages)) throw new TypeError('pages must be an array');
+  if (!Array.isArray(fallbackHashes)) throw new TypeError('fallbackHashes must be an array');
+
+  const seen = new Set();
+  for (const page of pages) {
+    if (page === null || typeof page !== 'object') throw new TypeError('each page must be an object');
+    requireText(page.route, 'page.route');
+    if (!Array.isArray(page.hashes)) throw new TypeError(`hashes for ${page.route} must be an array`);
+    if (!ROUTE.test(page.route)) throw new Error(`Not a plain page address: ${JSON.stringify(page.route)}`);
+    if (seen.has(page.route)) throw new Error(`Duplicate page address: ${page.route}`);
+    seen.add(page.route);
+  }
+
+  const rules = [
+    { path: CATCH_ALL, lines: [`Content-Security-Policy: ${buildCsp(fallbackHashes)}`, ...SECURITY_HEADERS] },
+    ...[...pages]
+      .sort((a, b) => (a.route < b.route ? -1 : a.route > b.route ? 1 : 0))
+      .map((page) => ({
+        path: page.route,
+        lines: ['! Content-Security-Policy', `Content-Security-Policy: ${buildCsp(page.hashes)}`],
+      })),
+    ...CACHE_RULES,
+  ];
+
+  if (rules.length > LIMITS.maxRules) {
+    throw new Error(`${rules.length} header rules, but Cloudflare Pages allows ${LIMITS.maxRules} rules`);
+  }
+
+  const out = [
+    '# Generated by scripts/csp-headers.mjs after every build. Do not edit by hand.',
+    '# Each page lists the sha256 hash of its own inline scripts. Nothing else inline may run.',
+  ];
+  for (const rule of rules) {
+    out.push('', rule.path);
+    for (const line of rule.lines) out.push(`${INDENT}${line}`);
+  }
+  for (const [index, line] of out.entries()) {
+    if (line.length > LIMITS.maxLineLength) {
+      const owner = out.slice(0, index).findLast((earlier) => earlier.startsWith('/'));
+      throw new Error(
+        `The header line for ${owner} is ${line.length} characters, over the Cloudflare Pages line limit of ${LIMITS.maxLineLength}`,
+      );
+    }
+  }
+  return `${out.join('\n')}\n`;
+}
+
+async function htmlFiles(dir) {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.html'))
+    .map((entry) => join(entry.parentPath, entry.name));
+}
+
+/** Reads every exported page, writes <outDir>/_headers, and returns a summary. */
+export async function writeHeaders(outDir) {
+  const pages = [];
+  let fallbackHashes = null;
+  for (const file of (await htmlFiles(outDir)).sort()) {
+    const hashes = inlineScriptHashes(await readFile(file, 'utf8'));
+    const route = routeForFile(relative(outDir, file));
+    // The host serves 404.html for any address with no page, so its policy is the fallback.
+    if (route === '/404.html') fallbackHashes = hashes;
+    else pages.push({ route, hashes });
+  }
+  if (fallbackHashes === null) throw new Error(`No 404.html in ${outDir}. Run the build first.`);
+  await writeFile(join(outDir, '_headers'), buildHeadersFile({ pages, fallbackHashes }), 'utf8');
+  return { pages, fallbackHashes };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const outDir = resolve(process.argv[2] ?? 'out');
+  const { pages, fallbackHashes } = await writeHeaders(outDir);
+  for (const page of pages) console.log(`${page.route}  ${page.hashes.length} inline script hashes`);
+  console.log(`(any other address)  ${fallbackHashes.length} inline script hashes`);
+  console.log(`Wrote ${join(outDir, '_headers')}`);
+}
