@@ -1,0 +1,25 @@
+{
+  "photos": {
+    "almond-cottage": { "width": 900, "height": 1350, "cuts": [360, 480, 800] },
+    "almond-living": { "width": 1000, "height": 1500, "cuts": [360, 480, 800] },
+    "almond-porch": { "width": 1000, "height": 1500, "cuts": [360, 480, 800] },
+    "balcony": { "width": 1000, "height": 1500, "cuts": [360, 480, 800] },
+    "garden-bed": { "width": 1600, "height": 1067, "cuts": [360, 480, 800, 1200] },
+    "garden-bedside": { "width": 1000, "height": 1500, "cuts": [360, 480, 800] },
+    "garden-daybed": { "width": 1000, "height": 1500, "cuts": [360, 480, 800] },
+    "garden-doors": { "width": 1600, "height": 1067, "cuts": [360, 480, 800, 1200] },
+    "hero": { "width": 1600, "height": 1067, "cuts": [360, 480, 800, 1200, 1600] },
+    "house-deck": { "width": 1000, "height": 1500, "cuts": [360, 480, 800] },
+    "house-front": { "width": 1600, "height": 1067, "cuts": [360, 480, 800, 1200] },
+    "house-living": { "width": 1000, "height": 1500, "cuts": [360, 480, 800] },
+    "lounge": { "width": 1600, "height": 1067, "cuts": [360, 480] },
+    "path": { "width": 1000, "height": 1500, "cuts": [360, 480] },
+    "pool": { "width": 1000, "height": 1500, "cuts": [360, 480, 800] },
+    "sea": { "width": 1600, "height": 900, "cuts": [360, 480, 800, 1200, 1600] },
+    "studio-bench": { "width": 1000, "height": 1500, "cuts": [360, 480, 800] },
+    "studio-chaise": { "width": 1000, "height": 1500, "cuts": [360, 480, 800] },
+    "studio-living": { "width": 1600, "height": 1067, "cuts": [360, 480, 800, 1200] },
+    "table": { "width": 1600, "height": 1067, "cuts": [360, 480, 800, 1200] },
+    "way": { "width": 1600, "height": 900, "cuts": [360, 480, 800, 1200, 1600] }
+  }
+}
