@@ -9,8 +9,7 @@
     "serve": "node scripts/serve.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test",
-    "perf": "node scripts/perf.mjs"
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "next": "16.5.1",
