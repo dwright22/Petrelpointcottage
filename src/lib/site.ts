@@ -4,7 +4,7 @@
  * places to stay, the policies and the reviews. The rates and the rules of a
  * stay live in ./booking, so the pages and the planner can never disagree.
  */
-import { BASE, MIN_NIGHTS, UNITS, moneyLabel, priceStay, unit, type Quote, type Unit } from './booking';
+import { BASE, DIRECT_PERCENT, MIN_NIGHTS, UNITS, moneyLabel, priceStay, unit, type Quote, type Unit } from './booking';
 
 export { BASE };
 
@@ -488,7 +488,7 @@ export const FAQ: readonly Question[] = [
   { question: 'Is there a minimum stay?', answer: `Yes. The shortest stay is ${MIN_NIGHTS} nights, all year.` },
   {
     question: 'What does booking direct save me?',
-    answer: 'Booking on this site takes 10% off the nightly rate. The saving is its own line in the price, so you can see it.',
+    answer: `Booking on this site takes ${DIRECT_PERCENT}% off the nightly rate. The saving is its own line in the price, so you can see it.`,
   },
   {
     question: 'Are children welcome?',
