@@ -31,7 +31,12 @@ const SECURITY_HEADERS = [
   'X-Robots-Tag: noindex',
 ];
 
-const CACHE_RULES = [{ path: '/_next/static/*', lines: ['Cache-Control: public, max-age=31536000, immutable'] }];
+// Files whose address changes when their bytes change can be kept for a year.
+// Build files carry a fingerprint from Next.js and photos carry a tag from
+// scripts/port-photos.mjs. The two font files have fixed names: a changed
+// font must be given a new file name, or returning visitors keep the old one.
+const KEEP_A_YEAR = 'Cache-Control: public, max-age=31536000, immutable';
+const CACHE_RULES = ['/_next/static/*', '/photos/*', '/fonts/*'].map((path) => ({ path, lines: [KEEP_A_YEAR] }));
 
 const CATCH_ALL = '/*';
 const INDENT = '  ';
