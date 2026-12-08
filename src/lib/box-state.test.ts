@@ -522,6 +522,24 @@ describe('Plan another stay', () => {
     expect(boxView(state).bar.action).toBe('Pick dates');
   });
 
+  it('takes down a reason that was still on show when the request was made', () => {
+    // Both dates are picked, a booked day is pressed and turned down, and the request is made anyway.
+    const refused = run(picked(), day(BOOKED));
+    expect(refused.refusal).toContain('Your dates are unchanged.');
+    const state = run(refused, ...type('Ada', 'ada@example.com'), { type: 'submit' }, { type: 'again' });
+    expect(state.refusal).toBe('');
+    expect(boxView(state)).toMatchObject({ hint: 'Pick your check-in date.', hintRefused: false });
+  });
+
+  it('leaves a notice that was on show before the request where it was', () => {
+    // A link made for another place opens with its dates and a notice. Nothing has to be pressed before the request.
+    const linked = open(`?u=garden-1&in=${START}&out=${END}&g=2`);
+    expect(linked.stay).toMatchObject({ checkIn: START, checkOut: END });
+    expect(linked.notice).not.toBe('');
+    const state = run(linked, ...type('Ada', 'ada@example.com'), { type: 'submit' }, { type: 'again' });
+    expect(state.notice).toBe(linked.notice);
+  });
+
   it('starts from the new today when the confirmation was left open overnight', () => {
     const state = run(made(), { type: 'today', today: '2027-01-05' }, { type: 'again' });
     expect(state).toMatchObject({ today: '2027-01-05', month: '2027-01' });
