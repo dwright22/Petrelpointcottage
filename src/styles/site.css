@@ -1,0 +1,17 @@
+/*
+  Scaffold stylesheet for the build check. The real theme (petrel.css) is
+  ported in a later slice. Everything is in this file: the site's policy
+  allows no inline styles.
+*/
+@import "tailwindcss" source(none);
+@source "../app";
+@source "../components";
+
+@layer base {
+  body {
+    font-family: Georgia, 'Times New Roman', serif;
+    line-height: 1.5;
+    color: #1f2a2e;
+    background: #f7f2e9;
+  }
+}
