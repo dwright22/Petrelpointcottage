@@ -9,8 +9,10 @@ import { HONESTY_LINE, PHOTOS, unitInfo } from '@/lib/site';
 import { count, html, tags, words } from '@/test/render';
 
 // The plain versions: what each part of the planner is before any script
-// runs. The planner itself (calendar, guests, price, confirmation) is a
-// later slice and builds on this markup.
+// runs, and what the server sends. The parts the planner works are in the
+// markup too, put away by the stylesheet (data-enhanced-only) or by the
+// hidden attribute until the planner starts. What they show once it has is in
+// planner-live.test.tsx.
 
 const home = (id: string): Unit => {
   const found = unit(id);
@@ -23,7 +25,9 @@ describe('BookingBox, plain', () => {
 
   it('is the section the booking bar links to, marked for the planner by place', () => {
     expect(box.startsWith('<section class="pp-box" id="book" aria-labelledby="book-title" data-plan="" data-stay-box="" data-unit="almond">')).toBe(true);
-    expect(box).toContain('<h2 id="book-title" class="pp-subtitle"><span data-plain-only="">Rates for Almond Cottage</span></h2>');
+    expect(box).toContain(
+      '<h2 id="book-title" class="pp-subtitle"><span data-plain-only="">Rates for Almond Cottage</span><span data-enhanced-only="">Book Almond Cottage</span></h2>',
+    );
     expect(box).not.toContain('data-enhanced=');
   });
 
@@ -53,7 +57,13 @@ describe('BookingBox, plain', () => {
     );
     expect(box).toContain('<p class="pp-error" id="pp-email-error" data-error-for="pp-email"></p>');
     expect(box).toContain('<button type="submit" class="pp-btn pp-btn-wide" data-form-submit="" disabled="">Send booking request</button>');
-    expect(box).toContain('<span data-form-off="">This form needs JavaScript, so its button is switched off. It sends nothing.</span>');
+    expect(box).not.toContain('novalidate');
+  });
+
+  it('says the form needs JavaScript only while it does: the note for a working form is in the markup, put away', () => {
+    expect(box).toContain(
+      '<p class="pp-muted mt-2 text-sm"><span data-form-off="">This form needs JavaScript, so its button is switched off. It sends nothing.</span><span data-form-on="" hidden="">The form works, but it sends nothing and no room is held.</span></p>',
+    );
   });
 
   it('gives the fields no name, so even a browser that sent the form would send nothing', () => {
@@ -75,8 +85,68 @@ describe('BookingBox, plain', () => {
     expect(box.endsWith('<p class="pp-sr" role="status" aria-live="polite" data-live=""></p></section>')).toBe(true);
   });
 
-  it('shows nothing that needs the planner', () => {
-    expect(box).not.toMatch(/data-enhanced-only|data-cal|data-guests|data-price|data-done|Your request is in/);
+  it('keeps every part the planner works out of sight until it starts', () => {
+    // The stylesheet puts these away while the box is not marked data-enhanced.
+    expect(count(box, 'data-enhanced-only=""')).toBe(3);
+    expect(box).toContain('<span data-enhanced-only="">Book Almond Cottage</span>');
+    expect(box).toContain('<div data-enhanced-only="" data-stay-plan=""><p class="pp-notice mt-3" data-stay-notice="" hidden=""></p>');
+    expect(box).toContain('<p class="pp-muted mt-2 text-sm" data-enhanced-only="" data-share-note="">');
+    // These are put away by the hidden attribute, which needs no stylesheet.
+    expect(box).toContain('<div class="pp-done mt-3" data-done="" hidden="">');
+    expect(box).toContain('<span data-form-on="" hidden="">');
+    // Everything else the planner draws into sits inside the plan block.
+    const plan = /<div data-enhanced-only="" data-stay-plan="">(.*?)<form /.exec(box)?.[1] ?? '';
+    for (const part of ['data-stay-in', 'data-stay-out', 'data-cal=', 'data-cal-days', 'data-cal-hint', 'data-stay-clear', 'data-guests-group', 'data-price-empty', 'data-price=', 'data-price-note']) {
+      expect(plan, part).toContain(part);
+      expect(count(box, part), part).toBe(1);
+    }
+  });
+
+  it('has the empty frame of the planner: no dates, an empty month, two guests and no price', () => {
+    expect(box).toContain(
+      '<dl class="pp-dates mt-3"><div><dt>Check-in</dt><dd data-stay-in="">Not picked yet</dd></div><div><dt>Check-out</dt><dd data-stay-out="">Not picked yet</dd></div></dl>',
+    );
+    expect(box).toContain('<div class="pp-cal" data-cal=""><div class="pp-cal-head"><button type="button" class="pp-cal-step" data-cal-step="-1" aria-label="Previous month">');
+    expect(box).toContain('<h3 class="pp-cal-title" id="pp-cal-title" data-cal-title=""></h3>');
+    expect(box).toContain('<button type="button" class="pp-cal-step" data-cal-step="1" aria-label="Next month">');
+    expect(box).toContain('<table class="pp-cal-grid" role="grid" aria-labelledby="pp-cal-title" aria-describedby="pp-cal-hint"><thead><tr><th scope="col"><span aria-hidden="true">Su</span><span class="pp-sr">Sunday</span></th>');
+    expect(count(box, '<th scope="col">')).toBe(7);
+    expect(box).toContain('<tbody data-cal-days=""></tbody></table><p class="pp-cal-hint" id="pp-cal-hint" data-cal-hint="">Pick your check-in date.</p>');
+    expect(box).toContain(
+      '<ul class="pp-cal-key"><li><span class="pp-cal-swatch is-booked" aria-hidden="true">12</span> Booked</li><li><span class="pp-cal-swatch is-stay" aria-hidden="true">In</span> Your stay</li><li>Shortest stay: 2 nights</li></ul>',
+    );
+    expect(box).toContain('<p><button type="button" class="pp-textbtn" data-stay-clear="" hidden="">Clear dates</button></p>');
+    expect(box).toContain(
+      '<div class="pp-guests" role="group" aria-labelledby="pp-guests-label" data-guests-group=""><p id="pp-guests-label"><b>Guests</b><small>Sleeps up to 3</small></p><div class="pp-stepper"><button type="button" class="pp-step" data-guests-step="-1" aria-label="Fewer guests">',
+    );
+    expect(box).toContain('<span class="pp-stepper-count" data-guests="">2</span><button type="button" class="pp-step" data-guests-step="1" aria-label="More guests">');
+    expect(box).toContain('<p class="pp-price-head"><b class="pp-label" id="pp-price-title">Your price</b><span class="pp-sun">Book direct: 10% off</span></p>');
+    expect(box).toContain('<p class="pp-muted mt-1 text-sm" data-price-empty="">Pick your dates to see the whole price: nights, saving, cleaning and tax.</p>');
+    expect(box).toContain('<dl class="pp-box-rows mt-1" data-price="" hidden=""></dl>');
+    expect(box).toContain('<p class="pp-muted mt-1 text-sm" data-price-note="" hidden="">Example prices. The cleaning fee is charged once per stay, however long you stay.</p>');
+  });
+
+  it('has the sample confirmation ready and put away, and it says nothing was sent', () => {
+    expect(box).toContain(
+      '<div class="pp-done mt-3" data-done="" hidden=""><p><span class="pp-tag">Sample confirmation</span></p><h3 class="pp-subtitle mt-2" id="pp-done-title" tabindex="-1">Your request is in.</h3><p class="mt-2" data-done-text=""></p><p class="pp-muted mt-2 text-sm">This is a sample site, so nothing was sent, no room is held and no card was asked for.</p><p class="mt-3"><button type="button" class="pp-btn pp-btn-line" data-again="">Plan another stay</button></p></div>',
+    );
+  });
+
+  it('has the line about sharing the link between the honesty line and the phone number', () => {
+    expect(box).toContain(
+      `<p class="pp-honest mt-3">${HONESTY_LINE}</p><p class="pp-muted mt-2 text-sm" data-enhanced-only="" data-share-note="">Your dates are kept in this page&#x27;s address, so you can copy the link and share it.</p><p class="mt-2 text-sm">Questions about dates?`,
+    );
+  });
+
+  it('has no inline style and no inline handler, and every icon is hidden from screen readers', () => {
+    expect(box).not.toMatch(/\sstyle=|\son[a-z]+=|javascript:/i);
+    const icons = tags(box, 'svg');
+    expect(icons).toHaveLength(4);
+    for (const icon of icons) expect(icon).toBe('<svg class="pp-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">');
+  });
+
+  it('marks no day, no button and no field as off or wrong before the planner has drawn anything', () => {
+    expect(box).not.toMatch(/aria-disabled|aria-invalid|data-refused|data-role|data-booked|tabindex="0"/);
   });
 
   it.each(UNITS.map((each) => [each.id, each] as const))('%s: names the place, its own lowest rate and its own cleaning fee', (id, each) => {
@@ -109,7 +179,11 @@ describe('StayFinder, plain', () => {
   const finder = html(<StayFinder headingId="quick-title" />);
 
   it('is a list of places to start with, under the heading the section is named by', () => {
-    expect(finder.startsWith('<div class="pp-quick" data-plan="" data-stay-finder=""><div><h2 id="quick-title" class="pp-title"><span data-plain-only="">Start with a place</span></h2>')).toBe(true);
+    expect(
+      finder.startsWith(
+        '<div class="pp-quick" data-plan="" data-stay-finder=""><div><h2 id="quick-title" class="pp-title"><span data-plain-only="">Start with a place</span><span data-enhanced-only="">Check your dates</span></h2>',
+      ),
+    ).toBe(true);
     expect(finder).toContain('<p class="pp-muted mt-2" data-plain-only="">Pick one to see its photos and its rates. The shortest stay is 2 nights.</p>');
     expect(finder).toContain('<p class="mt-2"><span class="pp-tag">Example prices</span></p>');
   });
@@ -125,12 +199,45 @@ describe('StayFinder, plain', () => {
     expect(finder).toContain('<p class="pp-notice mt-3" id="pf-status" role="status" aria-live="polite" data-finder-status=""></p>');
   });
 
-  it('shows no date field or guest count, which need the planner', () => {
-    expect(finder).not.toMatch(/<input|type="date"|data-enhanced-only|data-guests/);
+  it('keeps the heading, the two date fields and the guests the planner works out of sight until it starts', () => {
+    expect(finder).toContain('<span data-plain-only="">Start with a place</span><span data-enhanced-only="">Check your dates</span></h2>');
+    expect(finder).toContain(
+      '<p class="pp-muted mt-2" data-enhanced-only="">Pick your dates and guests to see which places are free and the whole price. The shortest stay is 2 nights.</p>',
+    );
+    expect(finder).toContain('<div class="pp-finder mt-3" role="group" aria-labelledby="quick-title" data-enhanced-only="">');
+    expect(count(finder, 'data-enhanced-only=""')).toBe(3);
+    const fields = /<div class="pp-finder mt-3"[^>]*>(.*?)<p class="pp-notice/.exec(finder)?.[1] ?? '';
+    expect(tags(fields, 'label')).toEqual(['<label for="pf-in">', '<label for="pf-out">']);
+    const inputs = tags(fields, 'input');
+    expect(inputs).toHaveLength(2);
+    for (const [index, id] of ['pf-in', 'pf-out'].entries()) {
+      expect(inputs[index]).toContain(`id="${id}"`);
+      expect(inputs[index]).toContain('class="pp-input"');
+      expect(inputs[index]).toContain('type="date"');
+      expect(inputs[index]).toContain('aria-describedby="pf-status"');
+      expect(inputs[index]).toMatch(/autoComplete="off"/i);
+      // No name, so even a browser that sent a form would send nothing, and no limits until today is known.
+      expect(inputs[index]).not.toMatch(/\sname=|\smin=|\smax=/);
+    }
+    expect(inputs[0]).toContain('data-finder-in=""');
+    expect(inputs[1]).toContain('data-finder-out=""');
+    expect(fields).toContain(
+      '<div class="pp-guests" role="group" aria-labelledby="pf-guests-label" data-guests-group=""><p id="pf-guests-label"><b>Guests</b><small>Our biggest place sleeps 5</small></p>',
+    );
+    expect(fields).toContain('<span class="pp-stepper-count" data-guests="">2</span>');
+    expect(finder).not.toMatch(/\sdata-enhanced=|data-state=|aria-disabled/);
   });
 
-  it('is left out altogether where the page lists every place itself', () => {
-    expect(html(<StayFinder headingId="finder-title" scriptOnly />)).toBe('');
+  it('has no inline style and no inline handler', () => {
+    expect(finder).not.toMatch(/\sstyle=|\son[a-z]+=|javascript:/i);
+  });
+
+  it('is in the page but put away whole where the page lists every place itself', () => {
+    const line = html(<StayFinder headingId="finder-title" scriptOnly />);
+    expect(line.startsWith('<div class="pp-quick pp-quick-line" data-plan="" data-stay-finder="" data-enhanced-only=""><div><h2 id="finder-title" class="pp-title">')).toBe(true);
+    expect(line).toContain('<div class="pp-finder mt-3" role="group" aria-labelledby="finder-title" data-enhanced-only="">');
+    expect(count(line, 'class="pp-quick-item"')).toBe(6);
+    expect(line).not.toMatch(/\sdata-enhanced=/);
   });
 });
 

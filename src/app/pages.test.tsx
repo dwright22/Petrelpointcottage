@@ -282,9 +282,11 @@ describe('stay', () => {
   it('has a page head and the six places', () => {
     expect(labelled(page)).toEqual(['stay-title', 'The six places']);
     expect(page).toContain('<section class="pp-pagehead" aria-labelledby="stay-title"><div class="pp-wrap"><div class="pp-head">');
+    // The dates check stands above the list, in the page but put away whole until the planner is running.
     expect(page).toContain(
-      '<section class="pp-section-tight" aria-label="The six places"><div class="pp-wrap"><div class="pp-finder-slot"></div><ul class="pp-stays">',
+      '<section class="pp-section-tight" aria-label="The six places"><div class="pp-wrap"><div class="pp-finder-slot"><div class="pp-quick pp-quick-line" data-plan="" data-stay-finder="" data-enhanced-only=""><div><h2 id="finder-title" class="pp-title">',
     );
+    expect(page).toContain('</ul></div></div><ul class="pp-stays">');
   });
 
   it('lists all six, each with a photo, its kind, a rate and a link', () => {
