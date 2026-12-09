@@ -28,6 +28,9 @@ export const STUDIO_URL = 'https://pacelinestudio.com';
 
 export const SALTWIND_HREF = `${STUDIO_URL}/samples/saltwind-table/`;
 
+/** The studio's page for booking a call. The sample strip links to it; nothing from it is loaded here. */
+export const BOOK_CALL_URL = 'https://cal.com/damion-wright-kwvict/30min';
+
 /* ---------- Pages and the menu ---------- */
 
 export const STAY_PATH = `${BASE}/stay/`;

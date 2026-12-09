@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { FONT_PRELOADS, siteViewport } from '../app/site-metadata';
 
 // Vitest hands back an empty string for a stylesheet import, so the file is read from disk.
 const css = readFileSync(new URL('./petrel.css', import.meta.url), 'utf8').replaceAll('\r', '');
@@ -114,8 +115,12 @@ describe('Petrel Point theme: the CR-01 palette', () => {
     expect(rule('.pp-footer')).toMatch(/background:\s*var\(--color-sea-deep\)/);
   });
 
-  // The page shell is not built yet. When it is, it sets <meta name="theme-color"> to PALETTE.shell.
-  it.todo('gives the browser bar the page colour');
+  it('gives the browser bar the page colour', () => {
+    // Next.js writes siteViewport.themeColor as <meta name="theme-color">. The browser tests read the tag itself.
+    expect(siteViewport.themeColor).toBe(PALETTE.shell);
+    expect(siteViewport.themeColor).toBe(token('color-shell').toLowerCase());
+    expect(rule('body')).toMatch(/background:\s*var\(--color-shell\)/);
+  });
 });
 
 describe('Petrel Point theme: where it looks for class names', () => {
@@ -176,8 +181,13 @@ describe('Petrel Point theme: type', () => {
     expect(licence).toContain('OTHER DEALINGS IN THE FONT SOFTWARE.');
   });
 
-  // The page shell is not built yet. When it is, it preloads both font files from /fonts/.
-  it.todo('loads both fonts early');
+  it('loads both fonts early', () => {
+    // Every page asks for exactly the two files the stylesheet names, so neither is fetched twice or late.
+    const named = [...css.matchAll(/url\(\s*["']?([^"')]+)/g)].map((found) => found[1] ?? '');
+    expect([...FONT_PRELOADS].sort()).toEqual([...named].sort());
+    expect([...FONT_PRELOADS].sort()).toEqual(FONTS.map(({ folder, file }) => `/fonts/${folder}/${file}`));
+    for (const href of FONT_PRELOADS) expect(existsSync(`${PUBLIC_DIR}${href.slice(1)}`), href).toBe(true);
+  });
 
   it('uses the serif for display and Hanken Grotesk for body', () => {
     expect(token('font-display')).toMatch(/^"Cormorant Garamond",.*serif$/);

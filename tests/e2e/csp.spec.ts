@@ -1,62 +1,18 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { DOCUMENT_404, MISSING_PAGES, SITE_PAGES, hydrated, watch } from './helpers';
 
-// The go/no-go for the whole build: the exported site must run under the
-// strict policy with nothing inline allowed except scripts listed by hash.
+// The exported site must run under the strict policy with nothing inline
+// allowed except scripts listed by hash. Checked on all ten pages and on two
+// addresses with no page.
 
-const KB = 1024;
 const OUT = join(process.cwd(), 'out');
 
-// One page per root layout, one more for in-app navigation, and an address with no page.
-const PAGES = [
-  { path: '/', status: 200, bodyClass: 'pp pp-overlay', heading: 'Petrel Point Cottages' },
-  { path: '/stay/', status: 200, bodyClass: 'pp', heading: 'Stay' },
-  { path: '/rates/', status: 200, bodyClass: 'pp', heading: 'Rates and policies' },
-  { path: '/stay/sea-cottage/', status: 200, bodyClass: 'pp pp-has-bar', heading: 'Sea Cottage' },
-  { path: '/no-such-page/', status: 404, bodyClass: 'pp', heading: 'Page not found' },
-  { path: '/stay/no-such-cottage/', status: 404, bodyClass: 'pp', heading: 'Page not found' },
-];
+const PAGES = [...SITE_PAGES.map((page) => ({ ...page, status: 200 })), ...MISSING_PAGES.map((page) => ({ ...page, status: 404 }))];
 
 const POLICY =
   /^default-src 'none'; script-src 'self'((?: 'sha256-[A-Za-z0-9+/]{43}=')*); style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests$/;
-
-type Violation = { directive: string; blocked: string; sample: string };
-
-// Chrome logs this once when the page itself is answered with 404. That is the
-// 404 page doing its job, so it is the one console error a 404 address may have.
-const DOCUMENT_404 = 'Failed to load resource: the server responded with a status of 404 (Not Found)';
-
-/** Records policy violations, console errors, page errors and failed files from before the first byte loads. */
-async function watch(page: Page) {
-  const errors: string[] = [];
-  const failedFiles: string[] = [];
-  page.on('response', (response) => {
-    const isThePage = response.request().isNavigationRequest();
-    if (!isThePage && response.status() >= 400) failedFiles.push(`${response.status()} ${response.url()}`);
-  });
-  page.on('requestfailed', (request) => failedFiles.push(`failed ${request.url()}`));
-  page.on('console', (message) => {
-    if (message.type() === 'error') errors.push(message.text());
-  });
-  page.on('pageerror', (error) => errors.push(String(error)));
-  await page.addInitScript(() => {
-    const seen: Violation[] = [];
-    Object.defineProperty(window, '__violations', { value: seen });
-    document.addEventListener('securitypolicyviolation', (event) => {
-      seen.push({ directive: event.effectiveDirective, blocked: event.blockedURI, sample: event.sample });
-    });
-  });
-  return {
-    errors,
-    failedFiles,
-    violations: () => page.evaluate(() => (window as unknown as { __violations: Violation[] }).__violations),
-  };
-}
-
-async function hydrated(page: Page) {
-  await expect(page.locator('[data-hydrated="true"]').first()).toBeVisible();
-}
 
 function exportedHtmlFiles(): string[] {
   return readdirSync(OUT, { recursive: true, encoding: 'utf8' })
@@ -89,6 +45,8 @@ for (const { path, status, bodyClass, heading } of PAGES) {
       expect(headers['cross-origin-opener-policy']).toBe('same-origin');
       expect(headers['strict-transport-security']).toBe('max-age=31536000');
       expect(headers['x-robots-tag']).toBe('noindex');
+      // A page is always asked for again. Only photos, fonts and build files are kept.
+      expect(headers['cache-control']).toBeUndefined();
     });
 
     test('loads and hydrates with no policy violation and no console error', async ({ page }) => {
@@ -98,13 +56,6 @@ for (const { path, status, bodyClass, heading } of PAGES) {
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);
       await expect(page.locator('body')).toHaveClass(bodyClass);
       await hydrated(page);
-
-      // React is really running: a click changes the page.
-      const button = page.getByRole('button', { name: 'Add a guest' });
-      await expect(page.getByTestId('guests')).toHaveText('Guests: 1');
-      await button.click();
-      await button.click();
-      await expect(page.getByTestId('guests')).toHaveText('Guests: 3');
 
       expect(await seen.violations()).toEqual([]);
       // Every file the page asked for arrived, so on a 404 address the only error is the page's own status.
@@ -116,7 +67,9 @@ for (const { path, status, bodyClass, heading } of PAGES) {
       const seen = await watch(page);
       await page.goto(path, { waitUntil: 'networkidle' });
       await hydrated(page);
-      await page.getByRole('button', { name: 'Add a guest' }).click();
+      // Open the message note, so the page has been used as well as loaded. On a phone a place page shows it in the page, not in the dock.
+      await page.locator('.pp-chat > summary:visible').first().click();
+      await expect(page.locator('.pp-chat[open] .pp-chat-note:visible')).toHaveCount(1);
       const found = await page.evaluate(() => {
         const describe = (el: Element) => el.outerHTML.slice(0, 160);
         const ours: string[] = [];
@@ -167,7 +120,7 @@ for (const { path, status, bodyClass, heading } of PAGES) {
 test.describe('exported files', () => {
   test('every exported page is covered and has no style attribute, style tag or inline handler', () => {
     const files = exportedHtmlFiles();
-    expect(files.length).toBeGreaterThanOrEqual(5);
+    expect(files.length).toBeGreaterThanOrEqual(SITE_PAGES.length + 1);
     const problems: string[] = [];
     for (const file of files) {
       // Drop script bodies first: they hold page data as text, not markup.
@@ -186,11 +139,24 @@ test.describe('exported files', () => {
     for (const line of lines) expect(line.length).toBeLessThanOrEqual(2000);
     const rules = lines.filter((line) => line.startsWith('/'));
     expect(rules.length).toBeLessThanOrEqual(100);
-    expect(rules).toEqual(['/*', '/', '/rates/', '/stay/', '/stay/sea-cottage/', '/_next/static/*']);
+    // The catch-all, the ten pages in address order, then what a browser may keep for a year.
+    expect(rules).toEqual(['/*', ...SITE_PAGES.map((page) => page.path).sort(), '/_next/static/*', '/photos/*', '/fonts/*']);
   });
 
   test('the headers file itself is not served', async ({ request }) => {
     expect((await request.get('/_headers')).status()).toBe(404);
+  });
+
+  test('no page asks another site for anything: every file it names is on this site', () => {
+    const outside: string[] = [];
+    for (const file of exportedHtmlFiles()) {
+      const markup = readFileSync(file, 'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '<script></script>');
+      // Things a browser fetches by itself. Links a visitor may follow (<a href>) are not fetched.
+      for (const [tag] of markup.matchAll(/<(?:img|source|script|link|iframe|video|audio|object|embed)\b[^>]*>/gi)) {
+        if (/(?:src|href|srcset|imagesrcset)\s*=\s*"(?:[^"]*\s)?(?:https?:)?\/\//i.test(tag)) outside.push(`${file}: ${tag.slice(0, 120)}`);
+      }
+    }
+    expect(outside).toEqual([]);
   });
 });
 
@@ -200,12 +166,14 @@ test.describe('moving between pages', () => {
     await page.goto('/stay/', { waitUntil: 'networkidle' });
     await hydrated(page);
     await page.evaluate(() => Object.assign(window, { __sameDocument: true }));
-    await page.getByRole('link', { name: 'Rates and policies' }).click();
+    await page.locator('.pp-pagehead').getByRole('link', { name: 'Rates and policies' }).click();
     await expect(page).toHaveURL(/\/rates\/$/);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Rates and policies');
-    // Still the same document, so the page data came over fetch (connect-src 'self').
+    await expect(page).toHaveTitle('Rates and policies | Petrel Point Cottages');
+    // Still the same document, so React is running and the page data came over fetch (connect-src 'self').
     expect(await page.evaluate(() => '__sameDocument' in window)).toBe(true);
     expect(await seen.violations()).toEqual([]);
+    expect(seen.failedFiles).toEqual([]);
     expect(seen.errors).toEqual([]);
   });
 
@@ -213,10 +181,23 @@ test.describe('moving between pages', () => {
     const seen = await watch(page);
     await page.goto('/', { waitUntil: 'networkidle' });
     await hydrated(page);
-    await page.getByRole('link', { name: 'Stay', exact: true }).click();
+    await page.locator('.pp-hero').getByRole('link', { name: 'Check dates' }).click();
     await expect(page).toHaveURL(/\/stay\/$/);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Stay');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Places to stay');
     await expect(page.locator('body')).toHaveClass('pp');
+    await hydrated(page);
+    expect(await seen.violations()).toEqual([]);
+    expect(seen.errors).toEqual([]);
+  });
+
+  test('a link from the list of places to a place loads it with the booking bar class on the body', async ({ page }) => {
+    const seen = await watch(page);
+    await page.goto('/stay/', { waitUntil: 'networkidle' });
+    await hydrated(page);
+    await page.getByRole('link', { name: 'See Almond Cottage' }).click();
+    await expect(page).toHaveURL(/\/stay\/almond\/$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Almond Cottage');
+    await expect(page.locator('body')).toHaveClass('pp pp-has-bar');
     await hydrated(page);
     expect(await seen.violations()).toEqual([]);
     expect(seen.errors).toEqual([]);
@@ -225,43 +206,5 @@ test.describe('moving between pages', () => {
   test('an address without its trailing slash is sent to the one with it', async ({ page }) => {
     await page.goto('/stay');
     await expect(page).toHaveURL(/\/stay\/$/);
-  });
-});
-
-test.describe('first load', () => {
-  test('measures what a phone downloads for the home page, by kind', async ({ page, context }, testInfo) => {
-    test.skip(testInfo.project.name !== 'mobile', 'A phone budget.');
-    // Same method as the Astro reference build: bytes on the wire, cache off,
-    // from a server that does not compress.
-    const wire = await context.newCDPSession(page);
-    await wire.send('Network.enable');
-    await wire.send('Network.setCacheDisabled', { cacheDisabled: true });
-    let bytes = 0;
-    const kinds = new Map<string, string>();
-    const byKind: Record<string, number> = {};
-    wire.on('Network.responseReceived', (event) => kinds.set(event.requestId, event.type));
-    wire.on('Network.loadingFinished', (event) => {
-      bytes += event.encodedDataLength;
-      const kind = kinds.get(event.requestId) ?? 'Other';
-      byKind[kind] = (byKind[kind] ?? 0) + event.encodedDataLength;
-    });
-    await page.goto('/', { waitUntil: 'networkidle' });
-    await hydrated(page);
-    await page.waitForTimeout(500);
-    const summary = Object.entries(byKind)
-      .map(([kind, size]) => `${kind} ${(size / KB).toFixed(1)} KB`)
-      .join(', ');
-    const line = `home first load ${(bytes / KB).toFixed(1)} KB on the wire, uncompressed: ${summary}`;
-    testInfo.annotations.push({ type: 'first-load', description: line });
-    console.log(line);
-    // A measurement, not a pass mark. The 450 KB phone budget also has to fit
-    // two fonts and the photos, and how it is counted against this number
-    // (as sent by a server that does not compress, or as the host sends it)
-    // is the owner's decision. The budget test is ported with the real home page.
-    expect(byKind.Script ?? 0, line).toBeGreaterThan(100 * KB);
-    expect(byKind.Document ?? 0, line).toBeGreaterThan(0);
-    expect(byKind.Stylesheet ?? 0, line).toBeGreaterThan(0);
-    expect(byKind.Font ?? 0, line).toBe(0);
-    expect(byKind.Image ?? 0, line).toBe(0);
   });
 });

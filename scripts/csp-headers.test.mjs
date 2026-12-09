@@ -232,9 +232,15 @@ describe('buildHeadersFile', () => {
     expect(paths.indexOf('/stay/')).toBeGreaterThan(0);
   });
 
-  it('caches the fingerprinted build files for a year', () => {
-    const rule = blocks(text()).find((b) => b.path === '/_next/static/*');
-    expect(rule.lines).toEqual(['Cache-Control: public, max-age=31536000, immutable']);
+  it.each([['/_next/static/*'], ['/photos/*'], ['/fonts/*']])('tells browsers to keep the files under %s for a year', (path) => {
+    const rules = blocks(text()).filter((b) => b.path === path);
+    expect(rules).toHaveLength(1);
+    expect(rules[0].lines).toEqual(['Cache-Control: public, max-age=31536000, immutable']);
+  });
+
+  it('sets no cache rule for pages, so a page is always asked for again', () => {
+    const cached = blocks(text()).filter((b) => b.lines.some((line) => /^cache-control/i.test(line)));
+    expect(cached.map((b) => b.path)).toEqual(['/_next/static/*', '/photos/*', '/fonts/*']);
   });
 
   it('writes pages in a stable order whatever order they arrive in', () => {
@@ -281,11 +287,11 @@ describe('buildHeadersFile', () => {
   });
 
   it('accepts exactly 100 rules and refuses 101', () => {
-    // Two rules are fixed (the catch-all and the build-file cache rule).
+    // Four rules are fixed: the catch-all, and one cache rule each for build files, photos and fonts.
     const many = (count) => Array.from({ length: count }, (_, i) => ({ route: `/p${i}/`, hashes: [] }));
-    const ok = buildHeadersFile({ pages: many(LIMITS.maxRules - 2), fallbackHashes });
+    const ok = buildHeadersFile({ pages: many(LIMITS.maxRules - 4), fallbackHashes });
     expect(blocks(ok)).toHaveLength(LIMITS.maxRules);
-    expect(() => buildHeadersFile({ pages: many(LIMITS.maxRules - 1), fallbackHashes })).toThrow(/100|rules/i);
+    expect(() => buildHeadersFile({ pages: many(LIMITS.maxRules - 3), fallbackHashes })).toThrow(/100|rules/i);
   });
 
   it('writes no rule for a page whose policy is the same as the fallback', () => {
@@ -297,12 +303,12 @@ describe('buildHeadersFile', () => {
   it('still writes a page that differs from the fallback only in hash order', () => {
     const [a, b] = [fakeHash(1), fakeHash(2)];
     const file = buildHeadersFile({ pages: [{ route: '/', hashes: [b, a] }], fallbackHashes: [a, b] });
-    expect(blocks(file).map((block) => block.path)).toEqual(['/*', '/', '/_next/static/*']);
+    expect(blocks(file).map((block) => block.path)).toEqual(['/*', '/', '/_next/static/*', '/photos/*', '/fonts/*']);
   });
 
   it('works with no pages at all', () => {
     const file = buildHeadersFile({ pages: [], fallbackHashes: [] });
-    expect(blocks(file).map((b) => b.path)).toEqual(['/*', '/_next/static/*']);
+    expect(blocks(file).map((b) => b.path)).toEqual(['/*', '/_next/static/*', '/photos/*', '/fonts/*']);
   });
 
   it('refuses two pages with the same address', () => {

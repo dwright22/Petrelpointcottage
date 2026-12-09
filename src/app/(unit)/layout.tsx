@@ -1,13 +1,10 @@
 import type { ReactNode } from 'react';
-import '@/styles/site.css';
-import { siteMetadata } from '../site-metadata';
+import { Document } from '../document';
+import { siteViewport } from '../site-metadata';
 
-export const metadata = siteMetadata;
+export const viewport = siteViewport;
 
+/** A place to stay. A phone keeps a booking bar at the bottom of the window, so the page leaves room for it. */
 export default function UnitLayout({ children }: { children: ReactNode }) {
-  return (
-    <html lang="en">
-      <body className="pp pp-has-bar">{children}</body>
-    </html>
-  );
+  return <Document bodyClass="pp pp-has-bar">{children}</Document>;
 }

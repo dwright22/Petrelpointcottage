@@ -1,7 +1,9 @@
 /**
  * The Petrel Point photo files. Each photo was cut to a few widths as WebP
- * and is served from /photos/ as petrel-<photo>-<width>.webp. The list of
- * photos and their cuts is ./photos.manifest.json, written by
+ * and is served from /photos/ as petrel-<photo>-<width>.<tag>.webp, where the
+ * tag comes from the file's own bytes. A photo that changes gets a new
+ * address, so the host tells browsers to keep each one for a year. The list
+ * of photos, their cuts and their tags is ./photos.manifest.json, written by
  * scripts/port-photos.mjs. The words that describe each photo are in ./site,
  * keyed by the same names.
  *
@@ -20,6 +22,8 @@ interface Listed {
   height: number;
   /** The widths it was cut to, narrowest first. */
   cuts: number[];
+  /** The tag in the name of each cut's file, in the same order. */
+  tags: string[];
 }
 
 const LISTED: Record<PortedPhotoId, Listed> = manifest.photos;
@@ -47,7 +51,12 @@ export function isPhotoId(value: unknown): value is PortedPhotoId {
   return typeof value === 'string' && Object.hasOwn(LISTED, value);
 }
 
-const url = (id: PortedPhotoId, cut: number): string => `/photos/petrel-${id}-${cut}.webp`;
+function url(id: PortedPhotoId, cut: number): string {
+  const { cuts, tags } = LISTED[id];
+  const tag = tags[cuts.indexOf(cut)];
+  if (tag === undefined) throw new Error(`the photo "${id}" has no tag for its ${cut} cut. Run scripts/port-photos.mjs again.`);
+  return `/photos/petrel-${id}-${cut}.${tag}.webp`;
+}
 
 /**
  * One photo, ready for an img tag. `upTo` leaves out the widths a small slot
