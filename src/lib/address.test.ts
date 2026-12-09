@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADDRESS_WARNING, addressFor, addressTried } from './address';
+import { ADDRESS_WARNING, type AddressPage, addressFor, addressTried, writeAddress } from './address';
 import { type Stay } from './booking';
 
 const TODAY = '2026-12-07';
@@ -56,5 +56,65 @@ describe('when the browser refuses to change the address', () => {
 
   it('says what happened in plain words, with nothing from the address in them', () => {
     expect(ADDRESS_WARNING).toBe('[petrel] The page address could not be updated, so the link to share may be out of date.');
+  });
+});
+
+describe('writing the address', () => {
+  /** A page that remembers what was written to its address, and can be told to refuse. */
+  function fakePage(search = '', refuse = false) {
+    const written: { data: unknown; url: string }[] = [];
+    const warned: { message: string; error: unknown }[] = [];
+    const page: AddressPage = {
+      location: { pathname: '/stay/almond/', search, hash: '#book' },
+      history: {
+        replaceState(data, _unused, url) {
+          if (refuse) throw new Error('SecurityError: too many calls');
+          written.push({ data, url });
+        },
+      },
+      warn: (message, error) => warned.push({ message, error }),
+    };
+    return { page, written, warned };
+  }
+  const three: Stay = { ...blank, guests: 3 };
+
+  it('writes the stay over the address in place, adding no step to the history, and says the link is up to date', () => {
+    const { page, written, warned } = fakePage();
+    expect(writeAddress(three, TODAY, page, false)).toEqual({ refused: false, warn: false, upToDate: true });
+    expect(written).toEqual([{ data: null, url: '/stay/almond/?u=almond&g=3#book' }]);
+    expect(warned).toEqual([]);
+  });
+
+  it('does nothing, and has nothing to report, when the address already says the stay', () => {
+    const { page, written } = fakePage('?u=almond&g=3');
+    expect(writeAddress(three, TODAY, page, false)).toBeNull();
+    expect(written).toEqual([]);
+    // Nothing to report even after a refusal: the page only hears about a try that was made.
+    expect(writeAddress(three, TODAY, page, true)).toBeNull();
+  });
+
+  it('carries on when the browser refuses: it warns once, with the browser reason, and says the link is behind', () => {
+    const { page, written, warned } = fakePage('', true);
+    const first = writeAddress(three, TODAY, page, false);
+    expect(first).toEqual({ refused: true, warn: true, upToDate: false });
+    expect(written).toEqual([]);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]?.message).toBe(ADDRESS_WARNING);
+    expect(String(warned[0]?.error)).toContain('too many calls');
+    // The next refusal in a row is not put in the console again.
+    expect(writeAddress({ ...blank, guests: 4 }, TODAY, page, true)).toEqual({ refused: true, warn: false, upToDate: false });
+    expect(warned).toHaveLength(1);
+  });
+
+  it('says the link is up to date again on the next write that goes through', () => {
+    const { page, written } = fakePage();
+    expect(writeAddress(three, TODAY, page, true)).toEqual({ refused: false, warn: false, upToDate: true });
+    expect(written).toHaveLength(1);
+  });
+
+  it('never writes dates that do not pass, or anything from the address that is not a campaign tag', () => {
+    const { page, written } = fakePage('?evil=%3Cscript%3E&utm_source=flyer');
+    writeAddress({ ...blank, checkIn: '<script>', checkOut: null, guests: 3 }, TODAY, page, false);
+    expect(written.map((each) => each.url)).toEqual(['/stay/almond/?u=almond&g=3&utm_source=flyer#book']);
   });
 });

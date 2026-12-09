@@ -2,9 +2,10 @@
  * Petrel Point Cottages: keeping the stay in the page address, so the link
  * can be shared.
  *
- * The page does the writing (history.replaceState). These two functions
- * decide what to write and what a try that was refused means, so both can be
- * tested with no browser.
+ * The page does the writing (history.replaceState). addressFor and
+ * addressTried decide what to write and what a try that was refused means,
+ * and writeAddress makes one try with the page's own address and history
+ * handed in, so all of it can be tested with no browser.
  */
 import { type Stay } from './booking';
 import { planSearch } from './planner';
@@ -46,4 +47,35 @@ export interface AddressTry {
  */
 export function addressTried(refusedBefore: boolean, threw: boolean): AddressTry {
   return { refused: threw, warn: threw && !refusedBefore, upToDate: !threw };
+}
+
+/** The parts of the page one try at writing the address needs: window.location, window.history and the console. */
+export interface AddressPage {
+  location: Address;
+  history: { replaceState(data: unknown, unused: string, url: string): void };
+  warn(message: string, error: unknown): void;
+}
+
+/**
+ * One try at keeping the stay in the page address. Null when the address
+ * already says the stay: nothing is written and there is nothing to report.
+ *
+ * The address is written over in place, so the Back button is not filled with
+ * every press. No state of the page's own goes with it: the site's router
+ * keeps its own beside the address and is told of the change by the same call.
+ */
+export function writeAddress(stay: Stay, today: string, page: AddressPage, refusedBefore: boolean): AddressTry | null {
+  const next = addressFor(stay, today, page.location);
+  if (next === null) return null;
+  let threw = false;
+  let reason: unknown;
+  try {
+    page.history.replaceState(null, '', next);
+  } catch (error) {
+    threw = true;
+    reason = error;
+  }
+  const tried = addressTried(refusedBefore, threw);
+  if (tried.warn) page.warn(ADDRESS_WARNING, reason);
+  return tried;
 }
