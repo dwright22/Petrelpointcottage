@@ -16,6 +16,8 @@
  */
 import { MIN_NIGHTS, type Stay, type Unit, dateLabel, quote, unit } from './booking';
 import {
+  MAX_EMAIL_LENGTH,
+  MAX_NAME_LENGTH,
   type Action,
   type Cell,
   type Role,
@@ -25,6 +27,7 @@ import {
   breakdown,
   carryOver,
   clampMonth,
+  clip,
   confirmation,
   emailOk,
   monthCells,
@@ -113,8 +116,11 @@ export type BoxAction =
   | { type: 'submit' }
   /** "Plan another stay". */
   | { type: 'again' }
-  /** The page came back into view: today's date, read again. */
-  | { type: 'today'; today: string }
+  /**
+   * The page came back into view: today's date, read again. focusInCalendar says the focus was on a day when it did.
+   * On a new day that day may be drawn as plain text, which drops the focus, so the box asks for it back on the Tab stop.
+   */
+  | { type: 'today'; today: string; focusInCalendar?: boolean }
   /** A try at writing the page address went through, or was refused. */
   | { type: 'address'; upToDate: boolean };
 
@@ -234,11 +240,12 @@ function submit(state: BoxState): BoxState {
 }
 
 /** A page left open overnight: the calendar is drawn from the new today, and dates that have passed are let go of, out loud. */
-function newDay(state: BoxState, today: string): BoxState {
+function newDay(state: BoxState, today: string, focusInCalendar: boolean): BoxState {
   if (today === state.today) return state;
   // The sample confirmation is on show: it stays as it was written. "Plan another stay" starts from the new today.
   if (state.finished) return { ...state, today };
   const carried = carryOver(state.stay, today);
+  const turn = nextTurn(state);
   const next: BoxState = {
     ...state,
     today,
@@ -246,10 +253,12 @@ function newDay(state: BoxState, today: string): BoxState {
     refusal: '',
     month: clampMonth(state.month, today),
     focusIso: state.focusIso !== null && state.focusIso < today ? null : state.focusIso,
+    // Drawing the month again can drop the focus from it, so it goes back on the day that holds the Tab stop.
+    ask: focusInCalendar ? { focus: { to: 'stop' }, turn } : state.ask,
   };
   if (!carried.issues.length) return next;
   const text = carried.issues.map((issue) => issue.message).join(' ');
-  return { ...next, notice: text, spoken: { text, turn: nextTurn(state) } };
+  return { ...next, notice: text, spoken: { text, turn } };
 }
 
 /** The box after one thing that happened. It never changes the box it was handed. */
@@ -278,7 +287,8 @@ export function boxReduce(state: BoxState, action: BoxAction): BoxState {
       // The button has just been put away, so the focus goes to the calendar.
       return act(state, { type: 'clear' }, {}, { to: 'stop' });
     case 'field':
-      return action.field === 'name' ? { ...state, name: action.value } : { ...state, email: action.value };
+      // The fields stop at the same lengths (maxLength). This holds for anything that gets past them.
+      return action.field === 'name' ? { ...state, name: clip(action.value, MAX_NAME_LENGTH) } : { ...state, email: clip(action.value, MAX_EMAIL_LENGTH) };
     case 'bar': {
       const target = barTarget(state);
       if (!target) return state;
@@ -303,7 +313,7 @@ export function boxReduce(state: BoxState, action: BoxAction): BoxState {
       };
     }
     case 'today':
-      return newDay(state, action.today);
+      return newDay(state, action.today, action.focusInCalendar ?? false);
     case 'address':
       return action.upToDate === state.shareable ? state : { ...state, shareable: action.upToDate };
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Stay, type Unit, addDays, checkOuts, dateLabel, dayFor, isBooked, moneyLabel, priceStay, unit } from './booking';
 import { type BoxAction, type BoxState, type DayView, barTarget, boxReduce, boxStart, boxView, keyTarget } from './box-state';
-import { breakdown, confirmation } from './planner';
+import { MAX_EMAIL_LENGTH, MAX_NAME_LENGTH, breakdown, confirmation } from './planner';
 
 // A Monday, eight days before high season starts. The same day the booking and planner tests use.
 const TODAY = '2026-12-07';
@@ -504,6 +504,17 @@ describe('the sample confirmation', () => {
     expect(JSON.stringify(boxView(state))).not.toContain('ada@example.com');
   });
 
+  it('keeps no more of a name or an email address than the fields take, so pages of text are never held or shown back', () => {
+    const state = run(picked(), ...type('N'.repeat(5_000), `${'e'.repeat(5_000)}@example.com`));
+    expect(state.name).toBe('N'.repeat(MAX_NAME_LENGTH));
+    expect(state.email).toBe('e'.repeat(MAX_EMAIL_LENGTH));
+    const sent = run(picked(), ...type(`Ada ${'🌴'.repeat(5_000)}`, 'ada@example.com'), { type: 'submit' });
+    expect(sent.finished).toBe(true);
+    expect(sent.doneText.startsWith(`Thanks, Ada ${'🌴'.repeat(MAX_NAME_LENGTH - 4)}. Almond Cottage, `)).toBe(true);
+    // A name of ordinary length is kept as it was typed.
+    expect(run(picked(), ...type('Zoë Søren-Okonkwo', 'z@example.com')).name).toBe('Zoë Søren-Okonkwo');
+  });
+
   it('counts the guests that were picked', () => {
     const state = run(picked(), { type: 'guests', by: 1 }, ...type('Ada', 'ada@example.com'), { type: 'submit' });
     expect(state.doneText).toContain('2 nights, 3 guests.');
@@ -652,9 +663,44 @@ describe('a page left open past midnight', () => {
     expect(boxView(state)).toMatchObject({ doneShown: true, planShown: false });
   });
 
-  it('does not ask for the focus', () => {
+  it('asks for nothing when the focus was somewhere else on the page', () => {
     const before = picked();
     expect(run(before, { type: 'today', today: addDays(START, 1) }).ask).toEqual(before.ask);
+    expect(run(before, { type: 'today', today: addDays(START, 1), focusInCalendar: false }).ask).toEqual(before.ask);
+  });
+
+  it('puts the focus back on the Tab stop when it was in the calendar: the day it was on may no longer be a button', () => {
+    const before: BoxState = { ...open(), focusIso: TODAY };
+    const state = run(before, { type: 'today', today: tomorrow, focusInCalendar: true });
+    expect(state.ask).toEqual({ focus: { to: 'stop' }, turn: 1 });
+    // The day that had the focus has passed, so the Tab stop is a day that can still be pressed.
+    expect(dayAt(state, TODAY).button).toBe(false);
+    expect(boxView(state).stop).not.toBeNull();
+    expect(dayAt(state, boxView(state).stop ?? '')).toMatchObject({ button: true, tabStop: true });
+  });
+
+  it('asks again each time, with a turn later than anything said or asked before', () => {
+    const before = picked();
+    const earlier = Math.max(before.spoken.turn, before.ask?.turn ?? 0);
+    const state = run(before, { type: 'today', today: tomorrow, focusInCalendar: true });
+    expect(state.ask).toEqual({ focus: { to: 'stop' }, turn: earlier + 1 });
+    const next = run(state, { type: 'today', today: addDays(tomorrow, 1), focusInCalendar: true });
+    expect(next.ask).toEqual({ focus: { to: 'stop' }, turn: earlier + 2 });
+  });
+
+  it('says what it let go of and puts the focus back in the same turn', () => {
+    const before = picked();
+    const state = run(before, { type: 'today', today: addDays(START, 1), focusInCalendar: true });
+    expect(state.spoken.text).toBe(`${dateLabel(START)} has already passed. Pick new dates.`);
+    expect(state.ask).toEqual({ focus: { to: 'stop' }, turn: state.spoken.turn });
+    expect(state.spoken.turn).toBeGreaterThan(Math.max(before.spoken.turn, before.ask?.turn ?? 0));
+  });
+
+  it('moves no focus on the same day, or while the sample confirmation is on show', () => {
+    const same = open();
+    expect(run(same, { type: 'today', today: TODAY, focusInCalendar: true })).toBe(same);
+    const before = made();
+    expect(run(before, { type: 'today', today: addDays(START, 1), focusInCalendar: true }).ask).toEqual(before.ask);
   });
 });
 
@@ -752,10 +798,13 @@ describe('what the box shows', () => {
     const start = firstStart(almond, '2027-02-01');
     const outs = checkOuts(almond, start, TODAY);
     const out = outs.find((iso) => iso === addDays(start, 3)) ?? outs[0] ?? '';
-    const state: BoxState = { ...run(open(), day(start), day(out)), month: start.slice(0, 7) };
-    expect(dayAt(state, start)).toMatchObject({ role: 'in', name: `${dateLabel(start)}, check-in` });
-    if (out.slice(0, 7) === start.slice(0, 7)) expect(dayAt(state, out)).toMatchObject({ role: 'out', name: `${dateLabel(out)}, check-out` });
-    expect(dayAt(state, addDays(start, 1))).toMatchObject({ role: 'between', name: `${dateLabel(addDays(start, 1))}, part of your stay` });
+    expect(out).not.toBe('');
+    const both = run(open(), day(start), day(out));
+    // Each day is looked for in its own month, so every line here runs whichever months the stay falls in.
+    const shown = (iso: string): DayView => dayAt({ ...both, month: iso.slice(0, 7) }, iso);
+    expect(shown(start)).toMatchObject({ role: 'in', name: `${dateLabel(start)}, check-in` });
+    expect(shown(out)).toMatchObject({ role: 'out', name: `${dateLabel(out)}, check-out` });
+    expect(shown(addDays(start, 1))).toMatchObject({ role: 'between', name: `${dateLabel(addDays(start, 1))}, part of your stay` });
   });
 
   it('has exactly one Tab stop in any month with a day to press: the focused day, or check-in, or the first day to press', () => {
