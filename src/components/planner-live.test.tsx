@@ -475,6 +475,13 @@ describe('PlannerBoundary', () => {
     const error = new Error('Not a month: 2027-13');
     boundary().componentDidCatch(error);
     expect(seen).toHaveBeenCalledTimes(1);
-    expect(seen).toHaveBeenCalledWith('[petrel] The stay planner could not carry on, so the plain version stays on show.', error);
+    expect(seen).toHaveBeenCalledWith('[petrel] The stay planner could not load. The rest of the page still works, with the plain version on show.', error);
+  });
+
+  it('names the part that could not load, so the dates check says so too', () => {
+    const seen = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const error = new Error('broken on purpose');
+    new PlannerBoundary({ what: 'The dates check', plain: <p>plain</p>, children: <p>planner</p> }).componentDidCatch(error);
+    expect(seen).toHaveBeenCalledWith('[petrel] The dates check could not load. The rest of the page still works, with the plain version on show.', error);
   });
 });

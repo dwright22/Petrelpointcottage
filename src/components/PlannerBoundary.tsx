@@ -29,7 +29,7 @@ export class PlannerBoundary extends Component<PlannerBoundaryProps, PlannerBoun
   }
 
   override componentDidCatch(error: unknown): void {
-    console.error(`[petrel] ${this.props.what} could not carry on, so the plain version stays on show.`, error);
+    console.error(`[petrel] ${this.props.what} could not load. The rest of the page still works, with the plain version on show.`, error);
   }
 
   override render(): ReactNode {

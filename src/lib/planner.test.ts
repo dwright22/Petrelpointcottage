@@ -22,6 +22,9 @@ import {
   unit,
 } from './booking';
 import {
+  MAX_EMAIL_LENGTH,
+  MAX_NAME_LENGTH,
+  MAX_TAG_LENGTH,
   type Action,
   type Cell,
   addMonths,
@@ -29,6 +32,7 @@ import {
   breakdown,
   carryOver,
   clampMonth,
+  clip,
   confirmation,
   emailOk,
   findStays,
@@ -504,6 +508,19 @@ describe('the stay in the page address', () => {
     expect(planSearch({ unit: null, checkIn: start, checkOut: end, guests: 4 }, '', TODAY)).toBe(`?in=${start}&out=${end}&g=4`);
   });
 
+  it('keeps a campaign tag up to the longest one it takes, and leaves a longer one out whole', () => {
+    const fits = `utm_source=${'a'.repeat(MAX_TAG_LENGTH - 'utm_source='.length)}`;
+    const long = `${fits}a`;
+    expect(fits).toHaveLength(MAX_TAG_LENGTH);
+    expect(planSearch(blank(almond, 3), `?${fits}`, TODAY)).toBe(`?u=almond&g=3&${fits}`);
+    // Left out, never cut short: half a tag is a different tag. The ones beside it are kept.
+    expect(planSearch(blank(almond, 3), `?${long}&utm_medium=email`, TODAY)).toBe('?u=almond&g=3&utm_medium=email');
+    expect(planSearch(blank(almond, 3), `?gclid=1&${long}&fbclid=${'f'.repeat(MAX_TAG_LENGTH)}&ref=x`, TODAY)).toBe('?u=almond&g=3&gclid=1&ref=x');
+    expect(planSearch(blank(almond), `?${long}`, TODAY)).toBe('');
+    // Long enough for the click ids the ad platforms add.
+    expect(MAX_TAG_LENGTH).toBeGreaterThanOrEqual(200);
+  });
+
   it('never writes dates that do not pass', () => {
     expect(planSearch({ unit: null, checkIn: end, checkOut: start, guests: 2 }, '', TODAY)).toBe('');
     expect(planSearch({ unit: null, checkIn: '2026-12-01', checkOut: '2026-12-05', guests: 3 }, '', TODAY)).toBe('?g=3');
@@ -713,6 +730,18 @@ describe('the details and the sample confirmation', () => {
   it('takes an email address that looks like one', () => {
     for (const good of ['ada@example.com', ' ada.l@mail.example.org ', 'a+b@c.io']) expect(emailOk(good)).toBe(true);
     for (const bad of ['', 'ada', 'ada@', '@example.com', 'ada@example', 'ada @example.com', 'ada@exa mple.com', 'a@b@c.com']) expect(emailOk(bad)).toBe(false);
+  });
+
+  it('cuts text that is too long to its limit, and never cuts a character in half', () => {
+    expect(clip('Ada', 100)).toBe('Ada');
+    expect(clip('', 100)).toBe('');
+    expect(clip('a'.repeat(101), 100)).toBe('a'.repeat(100));
+    expect(clip('a'.repeat(100), 100)).toBe('a'.repeat(100));
+    // A palm tree is one character that takes two places in a string.
+    expect(clip('🌴🌴🌴', 2)).toBe('🌴🌴');
+    expect(clip(`ab${'🌴'.repeat(5)}`, 3)).toBe('ab🌴');
+    expect(MAX_NAME_LENGTH).toBe(100);
+    expect(MAX_EMAIL_LENGTH).toBe(254);
   });
 
   it('writes the confirmation from the stay and the name', () => {

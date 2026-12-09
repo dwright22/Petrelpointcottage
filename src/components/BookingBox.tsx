@@ -8,6 +8,8 @@ import { useStay } from './StayProvider';
 import { useSpeaker } from '@/hooks/useSpeaker';
 import { CLEANING_NOTE, DIRECT_LABEL, MIN_NIGHTS, PRICES_LABEL, SEASONS, TAX_LABEL, moneyLabel, type Unit } from '@/lib/booking';
 import { type Focus, boxView, keyTarget } from '@/lib/box-state';
+import { moveFocus } from '@/lib/focus';
+import { MAX_EMAIL_LENGTH, MAX_NAME_LENGTH } from '@/lib/planner';
 import { BUSINESS, HONESTY_LINE, RATES_PATH } from '@/lib/site';
 
 /** The element a request for the focus names, inside the booking box. */
@@ -58,15 +60,8 @@ export function BookingBox({ home }: { home: Unit }) {
   const ask = box?.ask ?? null;
   useEffect(() => {
     if (ask === null || section.current === null) return;
-    const target = focusTarget(section.current, ask.focus);
-    if (target === null) return;
-    if ('scroll' in ask.focus && ask.focus.scroll) {
-      // From the phone bar: bring it to the middle of the window, then take the focus without a second jump.
-      target.scrollIntoView({ block: 'center' });
-      target.focus({ preventScroll: true });
-    } else {
-      target.focus();
-    }
+    // If the element is not there the focus stays put, and the console says so (see moveFocus).
+    moveFocus(focusTarget(section.current, ask.focus), ask.focus, (message) => console.warn(message));
   }, [ask]);
 
   const onKey = (event: KeyboardEvent<HTMLElement>, from: string): void => {
@@ -212,6 +207,7 @@ export function BookingBox({ home }: { home: Unit }) {
             type="text"
             autoComplete="name"
             required
+            maxLength={MAX_NAME_LENGTH}
             aria-describedby="pp-name-error"
             aria-invalid={box?.nameError ? 'true' : undefined}
           />
@@ -229,6 +225,7 @@ export function BookingBox({ home }: { home: Unit }) {
             autoComplete="email"
             inputMode="email"
             required
+            maxLength={MAX_EMAIL_LENGTH}
             aria-describedby="pp-email-error"
             aria-invalid={box?.emailError ? 'true' : undefined}
           />

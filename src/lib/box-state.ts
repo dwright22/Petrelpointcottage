@@ -16,6 +16,8 @@
  */
 import { MIN_NIGHTS, type Stay, type Unit, dateLabel, quote, unit } from './booking';
 import {
+  MAX_EMAIL_LENGTH,
+  MAX_NAME_LENGTH,
   type Action,
   type Cell,
   type Role,
@@ -25,6 +27,7 @@ import {
   breakdown,
   carryOver,
   clampMonth,
+  clip,
   confirmation,
   emailOk,
   monthCells,
@@ -284,7 +287,8 @@ export function boxReduce(state: BoxState, action: BoxAction): BoxState {
       // The button has just been put away, so the focus goes to the calendar.
       return act(state, { type: 'clear' }, {}, { to: 'stop' });
     case 'field':
-      return action.field === 'name' ? { ...state, name: action.value } : { ...state, email: action.value };
+      // The fields stop at the same lengths (maxLength). This holds for anything that gets past them.
+      return action.field === 'name' ? { ...state, name: clip(action.value, MAX_NAME_LENGTH) } : { ...state, email: clip(action.value, MAX_EMAIL_LENGTH) };
     case 'bar': {
       const target = barTarget(state);
       if (!target) return state;

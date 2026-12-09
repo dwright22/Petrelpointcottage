@@ -29,6 +29,26 @@ describe('keeping the stay in the page address', () => {
     expect(addressFor(blank, TODAY, at('?evil=1', '#book'))).toBe('/stay/almond/#book');
   });
 
+  it('never writes a path a browser would read as another site: one that starts with two slashes', () => {
+    const three: Stay = { ...blank, guests: 3 };
+    expect(addressFor(three, TODAY, at('', '#book', '//evil.example/stay/almond/'))).toBe('/evil.example/stay/almond/?u=almond&g=3#book');
+    expect(addressFor(three, TODAY, at('', '', '///evil.example/'))).toBe('/evil.example/?u=almond&g=3');
+    // A browser reads a backslash there as a slash.
+    expect(addressFor(three, TODAY, at('', '', '/\\evil.example/'))).toBe('/evil.example/?u=almond&g=3');
+    expect(addressFor(three, TODAY, at('', '', '\\\\evil.example/'))).toBe('/evil.example/?u=almond&g=3');
+    // A path with no slash in front is given one, so it is always read as a path on this site.
+    expect(addressFor(three, TODAY, at('', '', 'evil.example/'))).toBe('/evil.example/?u=almond&g=3');
+    expect(addressFor(three, TODAY, at('', '', ''))).toBe('/?u=almond&g=3');
+    // A slash further in is part of the path and is left alone.
+    expect(addressFor(three, TODAY, at('', '', '/stay//almond/'))).toBe('/stay//almond/?u=almond&g=3');
+  });
+
+  it('leaves out a campaign tag that is too long', () => {
+    const long = `utm_source=${'a'.repeat(300)}`;
+    expect(addressFor({ ...blank, guests: 3 }, TODAY, at(`?${long}&utm_medium=email`))).toBe('/stay/almond/?u=almond&g=3&utm_medium=email');
+    expect(addressFor(blank, TODAY, at(`?${long}`))).toBe('/stay/almond/');
+  });
+
   it('never writes dates that do not pass', () => {
     expect(addressFor({ ...blank, checkIn: '2026-11-01', checkOut: '2026-11-05' }, TODAY, at())).toBeNull();
     expect(addressFor({ ...blank, checkIn: '<script>', checkOut: null, guests: 3 }, TODAY, at())).toBe('/stay/almond/?u=almond&g=3');
@@ -61,11 +81,11 @@ describe('when the browser refuses to change the address', () => {
 
 describe('writing the address', () => {
   /** A page that remembers what was written to its address, and can be told to refuse. */
-  function fakePage(search = '', refuse = false) {
+  function fakePage(search = '', refuse = false, pathname = '/stay/almond/') {
     const written: { data: unknown; url: string }[] = [];
     const warned: { message: string; error: unknown }[] = [];
     const page: AddressPage = {
-      location: { pathname: '/stay/almond/', search, hash: '#book' },
+      location: { pathname, search, hash: '#book' },
       history: {
         replaceState(data, _unused, url) {
           if (refuse) throw new Error('SecurityError: too many calls');
@@ -110,6 +130,13 @@ describe('writing the address', () => {
     const { page, written } = fakePage();
     expect(writeAddress(three, TODAY, page, true)).toEqual({ refused: false, warn: false, upToDate: true });
     expect(written).toHaveLength(1);
+  });
+
+  it('never hands the browser an address that starts with two slashes, which it would read as another site', () => {
+    const { page, written, warned } = fakePage('', false, '//evil.example/stay/almond/');
+    expect(writeAddress(three, TODAY, page, false)).toEqual({ refused: false, warn: false, upToDate: true });
+    expect(written.map((each) => each.url)).toEqual(['/evil.example/stay/almond/?u=almond&g=3#book']);
+    expect(warned).toEqual([]);
   });
 
   it('never writes dates that do not pass, or anything from the address that is not a campaign tag', () => {

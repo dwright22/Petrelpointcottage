@@ -18,13 +18,24 @@ export interface Address {
 }
 
 /**
+ * The page's own path, in a form that can only be read as a path on this
+ * site. An address that starts with two slashes (or with a backslash, which a
+ * browser reads as a slash) names another site, so the slashes in front are
+ * brought down to one. The rest of the path is left as it is.
+ */
+export function ownPath(pathname: string): string {
+  return `/${pathname.replace(/^[/\\]+/, '')}`;
+}
+
+/**
  * The address to write for this stay, or null when the one in place already
  * says it. The stay's own part is rewritten, campaign tags and the anchor
- * stay, and any other name is dropped (see planSearch in ./planner).
+ * stay, and any other name is dropped (see planSearch in ./planner). The path
+ * is always one on this site (see ownPath).
  */
 export function addressFor(stay: Stay, today: string, at: Address): string | null {
   const next = planSearch(stay, at.search, today);
-  return next === at.search ? null : `${at.pathname}${next}${at.hash}`;
+  return next === at.search ? null : `${ownPath(at.pathname)}${next}${at.hash}`;
 }
 
 /** What goes in the console the first time the browser refuses. */

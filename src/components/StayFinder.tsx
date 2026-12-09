@@ -41,6 +41,8 @@ export function FinderBlock({ headingId, scriptOnly = false, state, dispatch, st
     if (dates.checkIn === view.checkIn && dates.checkOut === view.checkOut) return;
     dispatch?.({ type: 'dates', ...dates });
   };
+  // A date that was not read out while it was being typed is read out when its field is left (see finder-state).
+  const onLeft = (): void => dispatch?.({ type: 'left' });
 
   return (
     <div
@@ -80,6 +82,7 @@ export function FinderBlock({ headingId, scriptOnly = false, state, dispatch, st
               min={view?.inMin}
               max={view?.inMax}
               onChange={onDates('checkIn')}
+              onBlur={onLeft}
             />
           </div>
           <div className="pp-field">
@@ -95,6 +98,7 @@ export function FinderBlock({ headingId, scriptOnly = false, state, dispatch, st
               min={view?.outMin}
               max={view?.outMax}
               onChange={onDates('checkOut')}
+              onBlur={onLeft}
             />
           </div>
           <GuestStepper id="pf-guests" note={`Our biggest place sleeps ${MAX_GUESTS}`} guests={view?.guests ?? GUESTS_AT_REST} onStep={(by) => dispatch?.({ type: 'guests', by })} />

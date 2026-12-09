@@ -94,10 +94,11 @@ describe('the two date fields', () => {
     const tooShort = run(finderStart('', TODAY), dates(IN, addDays(IN, 1)));
     expect(tooShort.spoken.text).toBe('The shortest stay is 2 nights.');
 
-    const passed = run(finderStart('', TODAY), dates('2026-12-01', '2026-12-05'));
+    // A date the calendar cannot take is said once its field is left (see "a date that is still being typed").
+    const passed = run(finderStart('', TODAY), dates('2026-12-01', '2026-12-05'), { type: 'left' });
     expect(passed.spoken.text).toBe(`${dateLabel('2026-12-01')} has already passed. Pick new dates.`);
 
-    const unread = run(finderStart('', TODAY), dates('20270-01-01', ''));
+    const unread = run(finderStart('', TODAY), dates('20270-01-01', ''), { type: 'left' });
     expect(unread.spoken.text).toBe('Those dates could not be read. Pick your dates again.');
   });
 
@@ -110,6 +111,64 @@ describe('the two date fields', () => {
   it('keeps the guests when the dates change', () => {
     const state = run(finderStart('?g=4', TODAY), dates(IN, OUT));
     expect(state.stay.guests).toBe(4);
+  });
+});
+
+describe('a date that is still being typed', () => {
+  // Typing the year 2027 over a date goes through the years 2, 20 and 202 on the way. The field has a whole date each time.
+  const before = run(finderStart('', TODAY), dates(IN, ''));
+  const typing = run(before, dates(`0002${IN.slice(4)}`, ''), dates(`0020${IN.slice(4)}`, ''), dates(`0202${IN.slice(4)}`, ''));
+
+  it('is not read out while it is a date the calendar cannot take: the field keeps it, and the line waits', () => {
+    expect(typing.stay.checkIn).toBe(`0202${IN.slice(4)}`);
+    expect(finderView(typing).checkIn).toBe(`0202${IN.slice(4)}`);
+    expect(typing.spoken).toEqual(before.spoken);
+    // The same for check-out, for a date past the end of the calendar, and for one that cannot be read.
+    for (const odd of ['0202-02-12', addDays(TODAY, BOOK_AHEAD_DAYS + 1), '20270-02-12']) {
+      expect(run(before, dates(IN, odd)).spoken, odd).toEqual(before.spoken);
+    }
+  });
+
+  it('is read out as soon as it is a date the calendar can take, once', () => {
+    const whole = run(typing, dates(IN, ''));
+    expect(whole.spoken).toEqual({ text: 'Now pick a check-out date.', turn: before.spoken.turn + 1 });
+    // The first and the last day of the calendar are taken straight away.
+    expect(run(before, dates(TODAY, '')).spoken.turn).toBe(before.spoken.turn + 1);
+    expect(run(before, dates(IN, addDays(TODAY, BOOK_AHEAD_DAYS))).spoken.turn).toBe(before.spoken.turn + 1);
+  });
+
+  it('is read out, with what is wrong with it, when the field is left with it still in', () => {
+    const left = run(typing, { type: 'left' });
+    expect(left.stay).toEqual(typing.stay);
+    expect(left.spoken).toEqual({ text: lineFor(typing), turn: before.spoken.turn + 1 });
+    expect(left.spoken.text).toBe(`${dateLabel(`0202${IN.slice(4)}`)} has already passed. Pick new dates.`);
+    // Leaving the field again says nothing more.
+    expect(run(left, { type: 'left' })).toBe(left);
+  });
+
+  it('says nothing when a field is left and the line is already up to date', () => {
+    expect(run(before, { type: 'left' })).toBe(before);
+    const fresh = finderStart('', TODAY);
+    expect(run(fresh, { type: 'left' })).toBe(fresh);
+    const whole = run(typing, dates(IN, OUT));
+    expect(run(whole, { type: 'left' })).toBe(whole);
+  });
+
+  it('is said with the guests when they change first, and not again when the field is left', () => {
+    const guests = run(typing, { type: 'guests', by: 1 });
+    expect(guests.spoken.text).toBe(`3 guests. ${lineFor(guests)}`);
+    expect(run(guests, { type: 'left' })).toBe(guests);
+  });
+
+  it('is said when the other field takes a date the calendar can take', () => {
+    const other = run(typing, dates(`0202${IN.slice(4)}`, OUT));
+    expect(other.spoken).toEqual({ text: lineFor(other), turn: before.spoken.turn + 1 });
+    expect(run(other, { type: 'left' })).toBe(other);
+  });
+
+  it('still empties the line of a date when the field is emptied', () => {
+    const emptied = run(before, dates('', ''));
+    expect(emptied.spoken).toEqual({ text: EMPTY_LINE, turn: before.spoken.turn + 1 });
   });
 });
 

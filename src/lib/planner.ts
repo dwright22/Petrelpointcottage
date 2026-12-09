@@ -361,7 +361,24 @@ export function planSearch(stay: Stay, currentSearch: string, today: string): st
   const dated = stay.checkIn !== null && stayIssue(stay, today) === null;
   const clean: Stay = dated ? stay : { ...stay, checkIn: null, checkOut: null };
   const bare = clean.checkIn === null && clean.guests === DEFAULT_GUESTS;
-  return staySearch(bare ? { ...clean, unit: null } : clean, currentSearch);
+  return staySearch(bare ? { ...clean, unit: null } : clean, shortTags(currentSearch));
+}
+
+/**
+ * The longest campaign tag that is carried along in the page address, name
+ * and value together ("utm_source=flyer"). Long enough for the click ids the
+ * ad platforms add. A longer one is left out whole, never cut short: half a
+ * tag is a different tag.
+ */
+export const MAX_TAG_LENGTH = 256;
+
+/** The query part of an address with every part that is too long to be a campaign tag taken out. */
+function shortTags(search: string): string {
+  return search
+    .replace(/^\?/, '')
+    .split('&')
+    .filter((part) => part.length <= MAX_TAG_LENGTH)
+    .join('&');
 }
 
 /**
@@ -458,6 +475,15 @@ export function finderLine(found: Finder, stay: Stay): string {
 }
 
 /* ---------- The details and the sample confirmation ---------- */
+
+/** The most of a name that is kept and shown back, and the most of an email address (the longest a real one can be). */
+export const MAX_NAME_LENGTH = 100;
+export const MAX_EMAIL_LENGTH = 254;
+
+/** Text cut to this many characters. A character that takes two places in a string (an emoji) is never cut in half. */
+export function clip(text: string, max: number): string {
+  return text.length <= max ? text : Array.from(text).slice(0, max).join('');
+}
 
 /** Looks like an email address: something, an @, something with a dot in it. Nothing is ever sent to it. */
 export function emailOk(value: string): boolean {

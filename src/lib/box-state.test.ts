@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Stay, type Unit, addDays, checkOuts, dateLabel, dayFor, isBooked, moneyLabel, priceStay, unit } from './booking';
 import { type BoxAction, type BoxState, type DayView, barTarget, boxReduce, boxStart, boxView, keyTarget } from './box-state';
-import { breakdown, confirmation } from './planner';
+import { MAX_EMAIL_LENGTH, MAX_NAME_LENGTH, breakdown, confirmation } from './planner';
 
 // A Monday, eight days before high season starts. The same day the booking and planner tests use.
 const TODAY = '2026-12-07';
@@ -502,6 +502,17 @@ describe('the sample confirmation', () => {
     const state = made();
     expect(state.doneText).not.toContain('ada@example.com');
     expect(JSON.stringify(boxView(state))).not.toContain('ada@example.com');
+  });
+
+  it('keeps no more of a name or an email address than the fields take, so pages of text are never held or shown back', () => {
+    const state = run(picked(), ...type('N'.repeat(5_000), `${'e'.repeat(5_000)}@example.com`));
+    expect(state.name).toBe('N'.repeat(MAX_NAME_LENGTH));
+    expect(state.email).toBe('e'.repeat(MAX_EMAIL_LENGTH));
+    const sent = run(picked(), ...type(`Ada ${'🌴'.repeat(5_000)}`, 'ada@example.com'), { type: 'submit' });
+    expect(sent.finished).toBe(true);
+    expect(sent.doneText.startsWith(`Thanks, Ada ${'🌴'.repeat(MAX_NAME_LENGTH - 4)}. Almond Cottage, `)).toBe(true);
+    // A name of ordinary length is kept as it was typed.
+    expect(run(picked(), ...type('Zoë Søren-Okonkwo', 'z@example.com')).name).toBe('Zoë Søren-Okonkwo');
   });
 
   it('counts the guests that were picked', () => {

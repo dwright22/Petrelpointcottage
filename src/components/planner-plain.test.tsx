@@ -50,14 +50,15 @@ describe('BookingBox, plain', () => {
   it('has the form, switched off in the markup, with a note that says why', () => {
     expect(box).toContain('<form class="pp-form mt-3" data-stay-form="" method="get">');
     expect(box).toContain('<h3 class="pp-label">Your details</h3>');
-    expect(box).toContain('<label for="pp-name">Your name</label><input class="pp-input" id="pp-name" type="text" autoComplete="name" required="" aria-describedby="pp-name-error"/>');
+    expect(box).toContain('<label for="pp-name">Your name</label><input class="pp-input" id="pp-name" type="text" autoComplete="name" required="" maxLength="100" aria-describedby="pp-name-error"/>');
     expect(box).toContain('<p class="pp-error" id="pp-name-error" data-error-for="pp-name"></p>');
     expect(box).toContain(
-      '<label for="pp-email">Email</label><input class="pp-input" id="pp-email" type="email" autoComplete="email" inputMode="email" required="" aria-describedby="pp-email-error"/>',
+      '<label for="pp-email">Email</label><input class="pp-input" id="pp-email" type="email" autoComplete="email" inputMode="email" required="" maxLength="254" aria-describedby="pp-email-error"/>',
     );
     expect(box).toContain('<p class="pp-error" id="pp-email-error" data-error-for="pp-email"></p>');
     expect(box).toContain('<button type="submit" class="pp-btn pp-btn-wide" data-form-submit="" disabled="">Send booking request</button>');
-    expect(box).not.toContain('novalidate');
+    // The page writes the attribute as noValidate, so the check takes either case.
+    expect(tags(box, 'form')[0]).not.toMatch(/novalidate/i);
   });
 
   it('says the form needs JavaScript only while it does: the note for a working form is in the markup, put away', () => {

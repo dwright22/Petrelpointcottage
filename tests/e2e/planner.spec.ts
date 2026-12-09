@@ -525,6 +525,26 @@ test.describe('which places are free for my dates', () => {
     });
   }
 
+  test('a date the calendar cannot take is said when its field is left, not while it is being typed', async ({ page }) => {
+    await page.clock.setFixedTime(NOW);
+    await page.goto('/');
+    const finder = page.locator('[data-stay-finder]');
+    await expect(finder).toHaveAttribute('data-enhanced', '');
+    const status = finder.locator('[data-finder-status]');
+    const checkIn = finder.getByLabel('Check-in');
+    await checkIn.fill(START);
+    await expect(status).toHaveText('Now pick a check-out date.');
+    // The year typed over: on the way to 2027 the field holds the year 202, a whole date that has passed.
+    const halfTyped = `0202${START.slice(4)}`;
+    await checkIn.fill(halfTyped);
+    await expect(checkIn).toHaveValue(halfTyped);
+    await page.waitForTimeout(200);
+    await expect(status).toHaveText('Now pick a check-out date.');
+    // Left in the field, it is said once the field is left.
+    await checkIn.blur();
+    await expect(status).toHaveText(`${dateLabel(halfTyped)} has already passed. Pick new dates.`);
+  });
+
   test('a stale link says why its dates are gone as the page opens, and keeps the guests', async ({ page }) => {
     await page.clock.setFixedTime(NOW);
     await page.goto('/stay/?in=2026-11-02&out=2026-11-06&g=4');
@@ -567,7 +587,7 @@ test.describe('if the planner breaks', () => {
     await breakFrames(page);
     // A stale link, so the planner has something to say as it starts.
     await page.goto('/stay/almond/?u=almond&in=2026-11-02&out=2026-11-06');
-    await expect.poll(() => seen.errors.join(' ')).toContain('[petrel] The stay planner could not carry on, so the plain version stays on show.');
+    await expect.poll(() => seen.errors.join(' ')).toContain('[petrel] The stay planner could not load. The rest of the page still works, with the plain version on show.');
     expect(seen.errors.join(' ')).toContain('broken on purpose');
     const plain = page.locator('#book');
     await expect(plain).not.toHaveAttribute('data-enhanced', '');
@@ -585,7 +605,7 @@ test.describe('if the planner breaks', () => {
     const seen = await watch(page);
     await breakFrames(page);
     await page.goto('/');
-    await expect.poll(() => seen.errors.join(' ')).toContain('[petrel] The dates check could not carry on, so the plain version stays on show.');
+    await expect.poll(() => seen.errors.join(' ')).toContain('[petrel] The dates check could not load. The rest of the page still works, with the plain version on show.');
     const quick = page.locator('[data-stay-finder]');
     await expect(quick).not.toHaveAttribute('data-enhanced', '');
     await expect(quick.getByRole('heading', { name: 'Start with a place' })).toBeVisible();
