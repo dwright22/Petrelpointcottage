@@ -27,17 +27,21 @@ test.describe('no script', () => {
     }
     await expect(plain.getByText('Book direct: 10% off', { exact: true }).first()).toBeVisible();
     await expect(plain.getByText('Example prices', { exact: true }).first()).toBeVisible();
-    // Nothing that needs the script is on show.
-    await expect(plain.locator('[data-cal]')).toBeHidden();
-    await expect(plain.locator('[data-guests-group]')).toBeHidden();
-    await expect(plain.locator('[data-price-empty]')).toBeHidden();
-    await expect(plain.getByText("Your dates are kept in this page's address")).toBeHidden();
+    // Nothing that needs the script is on show. Each part is in the page, so "hidden" here means put away, not missing.
+    for (const part of ['[data-stay-plan]', '[data-cal]', '[data-guests-group]', '[data-price-empty]', '[data-share-note]', '[data-done]', '[data-form-on]']) {
+      await expect(plain.locator(part), part).toHaveCount(1);
+      await expect(plain.locator(part), part).toBeHidden();
+    }
+    await expect(plain.locator('h2 [data-enhanced-only]')).toHaveText('Book Almond Cottage');
+    await expect(plain.locator('[data-share-note]')).toContainText("Your dates are kept in this page's address");
+    await expect(plain.locator('[data-done]')).toContainText('nothing was sent, no room is held and no card was asked for');
 
     // The form is there, switched off, and says so.
     await expect(plain.getByRole('textbox', { name: 'Your name' })).toBeVisible();
     await expect(plain.getByRole('textbox', { name: 'Email' })).toBeVisible();
     await expect(plain.getByRole('button', { name: 'Send booking request' })).toBeDisabled();
     await expect(plain.getByText('This form needs JavaScript, so its button is switched off. It sends nothing.')).toBeVisible();
+    await expect(plain.locator('[data-form-on]')).toHaveText('The form works, but it sends nothing and no room is held.');
     await expect(plain.getByText('The form works, but it sends nothing and no room is held.')).toBeHidden();
     await expect(plain.getByText(HONESTY_LINE)).toBeVisible();
     await expect(plain.getByRole('link', { name: '(876) 555-0167' })).toBeVisible();
@@ -52,7 +56,13 @@ test.describe('no script', () => {
     await page.goto('/');
     const quick = page.locator('[data-stay-finder]');
     await expect(quick.getByRole('heading', { name: 'Start with a place' })).toBeVisible();
-    await expect(quick.locator('input[type="date"]').first()).toBeHidden();
+    await expect(quick.getByRole('heading', { name: 'Check your dates' })).toBeHidden();
+    // The date fields and the guests are in the page, put away.
+    await expect(quick.locator('input[type="date"]')).toHaveCount(2);
+    for (const field of await quick.locator('input[type="date"]').all()) await expect(field).toBeHidden();
+    await expect(quick.locator('[data-guests-group]')).toHaveCount(1);
+    await expect(quick.locator('[data-guests-group]')).toBeHidden();
+    await expect(quick).not.toHaveAttribute('data-enhanced', '');
     // The line that is read out is in the page from the start, empty and taking no room, so words put in it later are spoken.
     const quiet = quick.locator('[data-finder-status]');
     await expect(quiet).toHaveAttribute('role', 'status');
@@ -67,7 +77,10 @@ test.describe('no script', () => {
     await expect(quick.locator('a[data-unit="almond"]')).toContainText('From $165');
 
     await page.goto('/stay/');
+    // The dates check is in the page here too, put away whole, and takes no room.
+    await expect(page.locator('[data-stay-finder]')).toHaveCount(1);
     await expect(page.locator('[data-stay-finder]')).toBeHidden();
+    expect(await page.locator('.pp-finder-slot').evaluate((slot) => Math.round(slot.getBoundingClientRect().height))).toBe(0);
     await expect(page.locator('.pp-stays > li')).toHaveCount(6);
     await page.context().close();
   });
@@ -136,5 +149,8 @@ test.describe('if the script is blocked', () => {
     await expect(page.locator('#book').getByRole('button', { name: 'Send booking request' })).toBeDisabled();
     await expect(page.locator('#book').getByText('This form needs JavaScript, so its button is switched off. It sends nothing.')).toBeVisible();
     await expect(page.locator('#book').getByText('$165 a night', { exact: true })).toBeVisible();
+    await expect(page.locator('#book [data-cal]')).toHaveCount(1);
+    await expect(page.locator('#book [data-cal]')).toBeHidden();
+    await expect(page.locator('#book [data-form-on]')).toBeHidden();
   });
 });

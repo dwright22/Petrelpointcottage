@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { UNITS, addDays, checkOuts, dayFor } from '../../src/lib/booking';
 import { HONESTY_LINE } from '../../src/lib/site';
 import { MISSING_PAGES, SITE_PAGES, hydrated, walkThePage, watch } from './helpers';
 
@@ -179,15 +180,38 @@ test.describe('the honesty labels', () => {
 
   for (const { path, heading } of SITE_PAGES.filter((page) => page.bodyClass === 'pp pp-has-bar')) {
     test(`${path} has the honesty line by its booking box, and labels its prices, tax, policies and phone number`, async ({ page }) => {
+      // The calendar depends on the date, so the page runs on one pretend day (a Monday).
+      const today = '2026-12-07';
+      await page.clock.setFixedTime(new Date(`${today}T10:00:00`));
       await page.goto(path);
       const box = page.locator('#book');
-      await expect(box.getByRole('heading', { name: `Rates for ${heading}` })).toBeVisible();
+      // With the page running the box is the stay planner, and it carries the same labels as the plain rates.
+      await expect(box).toHaveAttribute('data-enhanced', '');
+      await expect(box.getByRole('heading', { name: `Book ${heading}` })).toBeVisible();
       await expect(box.getByText(HONESTY_LINE, { exact: true })).toBeVisible();
       await expect(box.getByText('Example prices', { exact: true })).toBeVisible();
-      await expect(box.getByText('Sample tax (10%)', { exact: true })).toBeVisible();
       await expect(box.getByText('(a sample number)')).toBeVisible();
-      await expect(box.getByText('This form needs JavaScript, so its button is switched off. It sends nothing.')).toBeVisible();
+      // The form works now, and still says it sends nothing.
+      await expect(box.getByText('The form works, but it sends nothing and no room is held.')).toBeVisible();
+      await expect(box.getByText('This form needs JavaScript, so its button is switched off. It sends nothing.')).toBeHidden();
       await expect(page.getByText('Sample policies', { exact: true })).toBeVisible();
+
+      // The tax is part of the price, so it is on show, labelled as a sample, as soon as there is a price.
+      const home = UNITS.find((each) => path === `/stay/${each.id}/`);
+      if (!home) throw new Error(`No place for ${path}`);
+      let start = '';
+      for (let offset = 1; offset < 300 && !start; offset += 1) if (dayFor(home, addDays(today, offset), today).checkIn) start = addDays(today, offset);
+      const end = checkOuts(home, start, today)[0] ?? '';
+      for (const iso of [start, end]) {
+        const day = box.locator(`button[data-iso="${iso}"]`);
+        // The month a day is in may be one or two on from the one on show.
+        for (let turn = 0; turn < 3 && (await day.count()) === 0; turn += 1) await box.locator('[data-cal-step="1"]').click();
+        await day.click();
+      }
+      await expect(box.locator('[data-price] [data-row="tax"] dt')).toHaveText('Sample tax (10%)');
+      await expect(box.locator('[data-price] [data-row="tax"] dt')).toBeVisible();
+      await expect(box.locator('[data-price-note]')).toHaveText('Example prices. The cleaning fee is charged once per stay, however long you stay.');
+      await expect(box.locator('[data-price-note]')).toBeVisible();
     });
   }
 });

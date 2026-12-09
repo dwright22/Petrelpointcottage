@@ -36,7 +36,12 @@ async function firstLoad(page: Page, context: BrowserContext): Promise<{ files: 
   await wire.send('Network.setCacheDisabled', { cacheDisabled: true });
   const asked = new Map<string, { path: string; kind: string }>();
   const finished: { path: string; kind: string }[] = [];
-  wire.on('Network.responseReceived', (event) => asked.set(event.requestId, { path: new URL(event.response.url).pathname, kind: event.type }));
+  wire.on('Network.responseReceived', (event) => {
+    // Only what comes over the wire is counted. A data: address is not downloaded: the browser draws the
+    // small calendar icon in a date field from one of its own, and the home page now has two date fields.
+    if (!/^https?:/.test(event.response.url)) return;
+    asked.set(event.requestId, { path: new URL(event.response.url).pathname, kind: event.type });
+  });
   wire.on('Network.loadingFinished', (event) => {
     const file = asked.get(event.requestId);
     if (file) finished.push(file);
