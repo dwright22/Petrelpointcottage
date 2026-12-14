@@ -101,6 +101,44 @@ test.describe('first load', () => {
     expect(names.filter((name) => name.endsWith('.webp'))).toEqual([top]);
   });
 
+  // The budget above leaves out the photos that wait (the owner's decision of 8 December 2026, risk R2 in the
+  // project pack). That only holds while they really do wait, so this is the other half of that decision.
+  test('every photo but the one at the top waits: the page marks it, nothing preloads it, and a photo far down is not asked for until it is near', async ({ page, context, browser }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile', 'A phone budget.');
+
+    // As the server sends the page, before any script: one photo loads at once, and it is the one at the top.
+    const plain = await browser.newContext({ ...testInfo.project.use, javaScriptEnabled: false });
+    const sent = await plain.newPage();
+    await sent.goto('/');
+    const marks = await sent.locator('img').evaluateAll((imgs) => (imgs as HTMLImageElement[]).map((img) => ({ top: img.classList.contains('pp-hero-img'), loading: img.getAttribute('loading'), priority: img.getAttribute('fetchpriority') })));
+    await expect(sent.locator('link[rel="preload"][as="image"], link[rel="prefetch"]')).toHaveCount(0);
+    await plain.close();
+    expect(marks.length).toBeGreaterThan(5);
+    expect(marks.filter((mark) => mark.top)).toEqual([{ top: true, loading: 'eager', priority: 'high' }]);
+    expect(marks.filter((mark) => !mark.top).every((mark) => mark.loading === 'lazy' && mark.priority === null)).toBe(true);
+
+    const { files, top } = await firstLoad(page, context);
+    // Once the page is running the marks are the same: starting React did not turn a waiting photo into an eager one.
+    const eager = await page.locator('img:not([loading="lazy"])').evaluateAll((imgs) => (imgs as HTMLImageElement[]).map((img) => new URL(img.currentSrc).pathname));
+    expect(eager).toEqual([top]);
+    await expect(page.locator('link[rel="preload"][as="image"]')).toHaveCount(0);
+
+    // Every photo that came down before any scrolling, other than the one at the top, is one that is marked to
+    // wait and that the browser chose to fetch early. There were four of them when the decision was made, and
+    // there are four today. A fifth would mean more of the page had moved up into the browser's reach.
+    const photos = files.filter((file) => file.name.endsWith('.webp') && file.name !== top);
+    expect(photos.filter((file) => !file.lazy).map((file) => file.name)).toEqual([]);
+    expect(photos.length, `fetched early: ${photos.map((file) => file.name).join(', ')}`).toBeLessThanOrEqual(4);
+
+    // And waiting is real: the last photo on the page has not been asked for, and is once it is scrolled to.
+    const last = page.locator('img[loading="lazy"]').last();
+    expect(await last.evaluate((img: HTMLImageElement) => ({ asked: img.currentSrc !== '', arrived: img.complete && img.naturalWidth > 0 }))).toEqual({ asked: false, arrived: false });
+    expect(files.some((file) => file.name.includes('petrel-way-'))).toBe(false);
+    await last.scrollIntoViewIfNeeded();
+    await expect.poll(() => last.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    expect(await last.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/^\/photos\/petrel-way-\d+\.[0-9a-f]{8}\.webp$/);
+  });
+
   test('counted with the photos the browser fetches early, the same load is inside 450 KB', async ({ page, context }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile', 'A phone budget.');
     // Not met today, and marked so: this test is expected to fail, and Playwright
