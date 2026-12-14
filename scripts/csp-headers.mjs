@@ -15,9 +15,11 @@
 //   - there are no "! Name" detach lines, which only work in one order.
 // An address with no page is answered with 404.html, and no exact rule can
 // name every such address, so that page carries its policy itself, in a
-// <meta http-equiv> tag placed first in its head. A browser ignores
-// frame-ancestors in a meta tag. The catch-all's X-Frame-Options: DENY is
-// what stops that page being framed.
+// <meta http-equiv> tag at the top of its head: straight after the charset
+// tag, which must stay first, and before everything else. That policy leaves
+// out frame-ancestors. A browser ignores it in a meta tag and logs an error
+// for it, so the catch-all's X-Frame-Options: DENY is what stops that page
+// being framed. The header policies keep frame-ancestors.
 //
 // Files that are not pages (scripts, styles, photos, fonts) get the other
 // security headers and no policy.
@@ -158,20 +160,34 @@ export function buildCsp(hashes) {
   ].join('; ');
 }
 
+// Browsers ignore frame-ancestors when a policy arrives in a meta tag, and Chrome logs "The Content Security
+// Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element" as a console error.
+// Leaving it out loses no protection: X-Frame-Options: DENY in the catch-all rule is what stops framing.
+const IGNORED_IN_META = 'frame-ancestors';
+
 /** The policy for those hashes as a meta tag, for a page whose address no header rule can name. */
 export function buildCspMeta(hashes) {
+  const policy = buildCsp(hashes)
+    .split('; ')
+    .filter((directive) => directive.split(' ')[0] !== IGNORED_IN_META)
+    .join('; ');
   // buildCsp only lets sha256 hashes in, so the value holds no quote mark, "<", ">" or "&".
-  return `<meta http-equiv="Content-Security-Policy" content="${buildCsp(hashes)}">`;
+  return `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
 }
 
 // The tag exactly as buildCspMeta writes it, so a second run finds the first run's tag.
 const CSP_META = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/g;
 const HEAD_OPEN = /<head(?:\s[^>]*)?>/i;
+// A charset tag at the very start of what follows, which is where Next.js writes it: <meta charSet="utf-8"/>.
+const CHARSET_FIRST = /^\s*<meta\s+charset\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>/]+)\s*\/?>/i;
 
 /**
- * The page with its policy as the first thing in the head, so it is in force
- * before the browser reads anything else there. A tag from an earlier run is
- * replaced, never added to.
+ * The page with its policy at the top of the head, so it is in force before
+ * the browser reads a script or anything else it could fetch. When the head
+ * opens with a charset tag the policy goes straight after it, because a
+ * browser only looks for the charset in the first 1024 bytes of the page.
+ * With no charset tag there, the policy is the first thing in the head. A tag
+ * from an earlier run is replaced, never added to.
  */
 export function addCspMeta(html, hashes) {
   requireText(html, 'html');
@@ -179,7 +195,9 @@ export function addCspMeta(html, hashes) {
   const page = html.replace(CSP_META, '');
   const head = HEAD_OPEN.exec(page);
   if (head === null) throw new Error('The page has no <head> to put its policy in');
-  const at = head.index + head[0].length;
+  const headStart = head.index + head[0].length;
+  const charset = CHARSET_FIRST.exec(page.slice(headStart));
+  const at = headStart + (charset === null ? 0 : charset[0].length);
   return `${page.slice(0, at)}${meta}${page.slice(at)}`;
 }
 

@@ -19,6 +19,8 @@ import { headersFor, parseHeadersFile } from './serve.mjs';
 
 const sha = (text) => `sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}`;
 const fakeHash = (n) => sha(`script ${n}`);
+// The policy a meta tag holds: the approved one without frame-ancestors, which a browser ignores there.
+const metaCsp = (hashes) => buildCsp(hashes).replace(" frame-ancestors 'none';", '');
 
 describe('extractInlineScripts', () => {
   it('returns the body of each inline script, in document order', () => {
@@ -364,9 +366,30 @@ describe('buildHeadersFile', () => {
 });
 
 describe('buildCspMeta', () => {
-  it('is one meta tag holding exactly the policy for those hashes', () => {
-    const hashes = [fakeHash(1), fakeHash(2)];
-    expect(buildCspMeta(hashes)).toBe(`<meta http-equiv="Content-Security-Policy" content="${buildCsp(hashes)}">`);
+  it('is one meta tag holding the approved policy for those hashes, less frame-ancestors', () => {
+    const [h1, h2] = [fakeHash(1), fakeHash(2)];
+    expect(buildCspMeta([h1, h2])).toBe(
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' '${h1}' '${h2}'; style-src 'self'; ` +
+        "img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; " +
+        'upgrade-insecure-requests">',
+    );
+    expect(buildCspMeta([h1, h2])).toBe(`<meta http-equiv="Content-Security-Policy" content="${metaCsp([h1, h2])}">`);
+  });
+
+  it('never holds frame-ancestors, which a browser ignores in a meta tag and reports as an error', () => {
+    for (const hashes of [[], [fakeHash(1)], Array.from({ length: 20 }, (_, i) => fakeHash(i))]) {
+      expect(buildCspMeta(hashes)).not.toContain('frame-ancestors');
+    }
+    // The header policy keeps it.
+    expect(buildCsp([])).toContain("frame-ancestors 'none'");
+  });
+
+  it('differs from the header policy in that one directive only', () => {
+    const hashes = [fakeHash(1)];
+    const inMeta = /content="([^"]*)"/.exec(buildCspMeta(hashes))[1].split('; ');
+    const inHeader = buildCsp(hashes).split('; ');
+    expect(inHeader.filter((directive) => !inMeta.includes(directive))).toEqual(["frame-ancestors 'none'"]);
+    expect(inMeta.filter((directive) => !inHeader.includes(directive))).toEqual([]);
   });
 
   it('holds nothing that could end the attribute or the tag early', () => {
@@ -386,10 +409,39 @@ describe('addCspMeta', () => {
   const page = '<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/><title>x</title></head><body><script>a()</script></body></html>';
   const metas = (html) => html.match(/<meta[^>]*http-equiv\s*=\s*["']?content-security-policy[^>]*>/gi) ?? [];
 
-  it('puts the policy first in the head, before anything else there', () => {
+  const bare = '<!DOCTYPE html><html lang="en"><head><title>x</title></head><body><script>a()</script></body></html>';
+
+  it('puts the policy straight after the charset tag, so the charset stays first in the head', () => {
     const out = addCspMeta(page, hashes);
-    expect(out).toBe(page.replace('<head>', `<head>${buildCspMeta(hashes)}`));
+    expect(out).toBe(page.replace('<meta charSet="utf-8"/>', `<meta charSet="utf-8"/>${buildCspMeta(hashes)}`));
+    expect(out.startsWith('<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/><meta http-equiv="Content-Security-Policy"')).toBe(true);
+  });
+
+  it('puts the policy first in the head when the page has no charset tag', () => {
+    const out = addCspMeta(bare, hashes);
+    expect(out).toBe(bare.replace('<head>', `<head>${buildCspMeta(hashes)}`));
     expect(out.indexOf(buildCspMeta(hashes))).toBe(out.indexOf('<head>') + '<head>'.length);
+  });
+
+  it('knows a charset tag however it is written', () => {
+    for (const charset of ['<meta charset="utf-8">', "<META CHARSET='UTF-8' />", '<meta charset=utf-8>', '<meta  charSet = "utf-8"/>']) {
+      const html = `<html><head>${charset}<title>x</title></head></html>`;
+      expect(addCspMeta(html, hashes), charset).toBe(`<html><head>${charset}${buildCspMeta(hashes)}<title>x</title></head></html>`);
+    }
+  });
+
+  it('only follows a charset tag that is in the head, and comes before every script there', () => {
+    const inBody = '<html><head><title>x</title></head><body><meta charset="utf-8"></body></html>';
+    expect(addCspMeta(inBody, hashes)).toBe(inBody.replace('<head>', `<head>${buildCspMeta(hashes)}`));
+    // A charset tag that comes after a script is not followed: the policy must be in force before any script.
+    const late = '<html><head><script>a()</script><meta charset="utf-8"></head></html>';
+    expect(addCspMeta(late, hashes)).toBe(late.replace('<head>', `<head>${buildCspMeta(hashes)}`));
+  });
+
+  it('adds no second tag when run again on a page with no charset tag', () => {
+    const once = addCspMeta(bare, hashes);
+    expect(addCspMeta(addCspMeta(once, hashes), hashes)).toBe(once);
+    expect(metas(once)).toHaveLength(1);
   });
 
   it('changes nothing else in the page', () => {
@@ -460,7 +512,7 @@ describe('writeHeaders', () => {
   const read = (dir, ...file) => readFile(join(dir, ...file), 'utf8');
   const metaPolicies = (page) => [...page.matchAll(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/g)].map((m) => m[1]);
 
-  it('gives 404.html a policy of its own, first in the head, listing exactly its own inline scripts', async () => {
+  it('gives 404.html a policy of its own, straight after the charset tag, listing exactly its own inline scripts', async () => {
     await withExport(async (dir) => {
       await writeHeaders(dir);
       const page = await read(dir, '404.html');
@@ -470,8 +522,9 @@ describe('writeHeaders', () => {
       expect(listed).toEqual([sha('nf(1)'), sha('nf(2)')]);
       // The same hashes read back out of the page as it now stands.
       expect(listed).toEqual(inlineScriptHashes(page));
-      expect(policies[0]).toBe(buildCsp(inlineScriptHashes(page)));
-      expect(page.startsWith('<!DOCTYPE html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="')).toBe(true);
+      expect(policies[0]).toBe(metaCsp(inlineScriptHashes(page)));
+      expect(policies[0]).not.toContain('frame-ancestors');
+      expect(page.startsWith('<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/><meta http-equiv="Content-Security-Policy" content="')).toBe(true);
       expect(page.replace(buildCspMeta(listed), '')).toBe(notFound);
     });
   });

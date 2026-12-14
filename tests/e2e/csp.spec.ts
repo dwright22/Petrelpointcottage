@@ -10,8 +10,8 @@ import { DOCUMENT_404, MISSING_PAGES, SITE_PAGES, hydrated, watch } from './help
 //
 // A page gets its policy in a response header, from the rule for its exact
 // address. An address with no page is answered with 404.html, which no rule
-// can name, so that page carries the same kind of policy in a meta tag, first
-// in its head.
+// can name, so that page carries the same kind of policy in a meta tag, at
+// the top of its head, straight after the charset tag.
 //
 // Runs against the local server, or against a deployed copy when
 // LIVE_BASE_URL is set (see playwright.config.ts).
@@ -26,6 +26,13 @@ const POLICY =
 // Any Content-Security-Policy meta tag, whatever its quoting or letter case. The first group is the policy.
 const META_POLICY = /<meta\s+http-equiv\s*=\s*["']?content-security-policy["']?\s+content\s*=\s*"([^"]*)"\s*\/?>/gi;
 
+// The same policy as a meta tag may hold it: without frame-ancestors, which a browser ignores in a meta tag
+// and reports as a console error. X-Frame-Options: DENY, sent with every response, is what stops framing there.
+const POLICY_IN_META =
+  /^default-src 'none'; script-src 'self'((?: 'sha256-[A-Za-z0-9+/]{43}=')*); style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests$/;
+// The tag sits straight after the charset tag, which opens the head, and so before every script.
+const META_AT_TOP = /<head(?:\s[^>]*)?><meta charset="utf-8"\s*\/?><meta http-equiv="Content-Security-Policy" content="/i;
+
 function exportedHtmlFiles(): string[] {
   return readdirSync(OUT, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.html'))
@@ -34,7 +41,7 @@ function exportedHtmlFiles(): string[] {
 
 for (const { path, status, bodyClass, heading } of PAGES) {
   test.describe(`${path}`, () => {
-    test(`is served with exactly the approved policy, once, ${status === 404 ? 'in a meta tag first in the head' : 'in a header'}`, async ({ request }) => {
+    test(`is served with exactly the approved policy, once, ${status === 404 ? 'in a meta tag at the top of the head' : 'in a header'}`, async ({ request }) => {
       const response = await request.get(path);
       expect(response.status()).toBe(status);
       const inHeaders = response.headersArray().filter((h) => h.name.toLowerCase() === 'content-security-policy');
@@ -44,17 +51,19 @@ for (const { path, status, bodyClass, heading } of PAGES) {
       expect(inHeaders).toHaveLength(status === 404 ? 0 : 1);
       expect(inMeta).toHaveLength(status === 404 ? 1 : 0);
       if (status === 404) {
-        // First in the head, so it is in force before the browser reads anything else there.
-        expect(html).toMatch(/<head(?:\s[^>]*)?><meta http-equiv="Content-Security-Policy" content="/i);
+        expect(html).toMatch(META_AT_TOP);
         expect(html.indexOf('<meta http-equiv="Content-Security-Policy"')).toBeLessThan(html.search(/<script/i));
       }
       const policy = status === 404 ? inMeta[0]! : inHeaders[0]!.value;
-      expect(policy).toMatch(POLICY);
+      const shape = status === 404 ? POLICY_IN_META : POLICY;
+      expect(policy).toMatch(shape);
+      // frame-ancestors only works in a header, so a header policy has it and the meta policy never does.
+      expect(policy.includes('frame-ancestors')).toBe(status !== 404);
       // A comma would mean two policies were joined and both are enforced.
       expect(policy).not.toContain(',');
       expect(policy).not.toContain('unsafe');
       // The page does have inline scripts, so the policy must list hashes for them.
-      expect(POLICY.exec(policy)![1]).not.toBe('');
+      expect(shape.exec(policy)![1]).not.toBe('');
     });
 
     test('is served with the other security headers', async ({ request }) => {
@@ -175,17 +184,18 @@ test.describe('exported files', () => {
     expect(withPolicy).toEqual(pages);
   });
 
-  test('404.html carries one policy, first in its head, that lists exactly its own inline scripts', () => {
+  test('404.html carries one policy, at the top of its head and without frame-ancestors, that lists exactly its own inline scripts', () => {
     const html = readFileSync(join(OUT, '404.html'), 'utf8');
     const policies = [...html.matchAll(META_POLICY)].map((tag) => tag[1]!);
     expect(policies).toHaveLength(1);
-    expect(policies[0]).toMatch(POLICY);
-    expect(html).toMatch(/<head(?:\s[^>]*)?><meta http-equiv="Content-Security-Policy" content="/i);
+    expect(policies[0]).toMatch(POLICY_IN_META);
+    expect(policies[0]).not.toContain('frame-ancestors');
+    expect(html).toMatch(META_AT_TOP);
     // Next.js writes these scripts with no type, so every script tag without a src is one the policy checks.
     const inline = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((tag) => tag[1]!).filter((body) => body !== '');
     expect(inline.length).toBeGreaterThan(0);
     const inPage = [...new Set(inline.map((body) => `'sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}'`))].sort();
-    expect(POLICY.exec(policies[0]!)![1]!.trim().split(' ').sort()).toEqual(inPage);
+    expect(POLICY_IN_META.exec(policies[0]!)![1]!.trim().split(' ').sort()).toEqual(inPage);
     // Every other exported page gets its policy from a header, so none of them has the tag.
     for (const file of exportedHtmlFiles().filter((other) => other !== join(OUT, '404.html'))) {
       expect([...readFileSync(file, 'utf8').matchAll(META_POLICY)], file).toHaveLength(0);

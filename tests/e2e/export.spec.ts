@@ -8,11 +8,26 @@ import { SITE_PAGES } from './helpers';
 // pages by name. This file does not know the pages: it reads the export
 // folder, so a page added later, or a file the framework writes beside the
 // pages, is checked without anyone remembering to list it.
+//
+// Every page asked for by its own address has exactly one policy, in a
+// header. 404.html is the page the host sends for any address with no page,
+// so no header rule can name it and it carries its policy in a meta tag
+// instead. Files that are not pages carry the other security headers and no
+// policy: a policy on the catch-all rule is what gave the home page two.
 
 const OUT = join(process.cwd(), 'out');
 
 const POLICY =
   /^default-src 'none'; script-src 'self'((?: 'sha256-[A-Za-z0-9+/]{43}=')*); style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests$/;
+
+// Any Content-Security-Policy meta tag, whatever its quoting or letter case. The first group is the policy.
+const META_POLICY = /<meta\s+http-equiv\s*=\s*["']?content-security-policy["']?\s+content\s*=\s*"([^"]*)"\s*\/?>/gi;
+// The same policy as a meta tag may hold it: without frame-ancestors, which a browser ignores in a meta tag
+// and reports as a console error. X-Frame-Options: DENY, sent with every response, is what stops framing there.
+const POLICY_IN_META =
+  /^default-src 'none'; script-src 'self'((?: 'sha256-[A-Za-z0-9+/]{43}=')*); style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests$/;
+// The tag sits straight after the charset tag, which opens the head, and so before every script.
+const META_AT_TOP = /<head(?:\s[^>]*)?><meta charset="utf-8"\s*\/?><meta http-equiv="Content-Security-Policy" content="/i;
 
 const SECURITY_HEADERS: Record<string, string> = {
   'x-content-type-options': 'nosniff',
@@ -49,16 +64,25 @@ test('the export has the ten pages, the 404 page, and nothing a page was not exp
 
 for (const file of HTML) {
   const address = addressOf(file);
+  // The one page whose policy is in the page itself, not in a header.
+  const inMeta = file === '404.html';
   test.describe(`${address} (${file})`, () => {
-    test('is served with one policy that lists exactly the inline scripts in the page, and with every other security header', async ({ browser, request }, testInfo) => {
+    test(`is served with one policy, in a ${inMeta ? 'meta tag' : 'header'}, that lists exactly the inline scripts in the page, and with every other security header`, async ({ browser, request }, testInfo) => {
       const response = await request.get(address);
       expect(response.status()).toBe(200);
       expect(response.headers()['content-type']).toBe('text/html; charset=utf-8');
 
-      const policies = response.headersArray().filter((header) => header.name.toLowerCase() === 'content-security-policy');
-      expect(policies).toHaveLength(1);
-      const policy = policies[0]!.value;
-      expect(policy).toMatch(POLICY);
+      const headerPolicies = response.headersArray().filter((header) => header.name.toLowerCase() === 'content-security-policy');
+      const html = await response.text();
+      const metaPolicies = [...html.matchAll(META_POLICY)].map((tag) => tag[1]!);
+      // One policy in all, in one place. Two would both be enforced.
+      expect(headerPolicies).toHaveLength(inMeta ? 0 : 1);
+      expect(metaPolicies).toHaveLength(inMeta ? 1 : 0);
+      if (inMeta) expect(html).toMatch(META_AT_TOP);
+      const policy = inMeta ? metaPolicies[0]! : headerPolicies[0]!.value;
+      const shape = inMeta ? POLICY_IN_META : POLICY;
+      expect(policy).toMatch(shape);
+      expect(policy.includes('frame-ancestors')).toBe(!inMeta);
       expect(policy).not.toContain(',');
       expect(policy).not.toContain('unsafe');
       for (const [name, value] of Object.entries(SECURITY_HEADERS)) expect(response.headers()[name], name).toBe(value);
@@ -78,13 +102,13 @@ for (const file of HTML) {
       await context.close();
       expect(inline.length).toBeGreaterThan(0);
       const inPage = [...new Set(inline.map((text) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`))].sort();
-      const inPolicy = (POLICY.exec(policy)![1] ?? '').trim().split(' ').sort();
+      const inPolicy = (shape.exec(policy)![1] ?? '').trim().split(' ').sort();
       expect(inPolicy).toEqual(inPage);
     });
   });
 }
 
-test('every other file in the export is served with the security headers and a policy, and only build files, photos and fonts are kept', async ({ request }, testInfo) => {
+test('every other file in the export is served with the security headers and no policy, and only build files, photos and fonts are kept', async ({ request }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'The files are the same on every window size.');
   const others = FILES.filter((file) => !file.endsWith('.html'));
   expect(others.length).toBeGreaterThan(50);
@@ -94,8 +118,9 @@ test('every other file in the export is served with the security headers and a p
     const headers = response.headers();
     if (response.status() !== 200) wrong.push(`${file}: status ${response.status()}`);
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) if (headers[name] !== value) wrong.push(`${file}: ${name} is ${headers[name]}`);
+    // A policy belongs to a page. A file that is not a page has none, so no address is ever given two.
     const policies = response.headersArray().filter((header) => header.name.toLowerCase() === 'content-security-policy');
-    if (policies.length !== 1 || !POLICY.test(policies[0]!.value)) wrong.push(`${file}: policy ${policies.map((header) => header.value).join(' | ')}`);
+    if (policies.length !== 0) wrong.push(`${file}: policy ${policies.map((header) => header.value).join(' | ')}`);
     const kept = /^(?:_next\/static|photos|fonts)\//.test(file);
     if (headers['cache-control'] !== (kept ? KEPT_A_YEAR : undefined)) wrong.push(`${file}: cache-control is ${headers['cache-control']}`);
   }
