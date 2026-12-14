@@ -1,12 +1,30 @@
-// Builds out/_headers after `next build`.
+// Builds out/_headers after `next build`, and writes the 404 page's policy
+// into out/404.html.
 //
 // A static export has inline scripts (React's hydration data) and a static
 // host cannot issue nonces. So each page gets its own Content-Security-Policy
 // listing the sha256 hash of every inline script on that page. Nothing else
 // inline is allowed: no 'unsafe-inline', no inline styles.
 //
-// The functions are pure and tested in csp-headers.test.mjs. The file only
-// touches the disk when run directly: `node scripts/csp-headers.mjs [outDir]`.
+// No address may match two rules that set a policy. A host that applies two
+// sends both, the browser enforces both, and each blocks the scripts only the
+// other lists. So the result must not depend on the order the host applies
+// the rules in:
+//   - the catch-all rule carries the other security headers and no policy;
+//   - each page has one rule, on its exact address, with its own policy;
+//   - there are no "! Name" detach lines, which only work in one order.
+// An address with no page is answered with 404.html, and no exact rule can
+// name every such address, so that page carries its policy itself, in a
+// <meta http-equiv> tag placed first in its head. A browser ignores
+// frame-ancestors in a meta tag. The catch-all's X-Frame-Options: DENY is
+// what stops that page being framed.
+//
+// Files that are not pages (scripts, styles, photos, fonts) get the other
+// security headers and no policy.
+//
+// The functions that build text are pure and tested in csp-headers.test.mjs.
+// The file only touches the disk in writeHeaders, which runs when the file is
+// run directly: `node scripts/csp-headers.mjs [outDir]`.
 
 import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -140,6 +158,31 @@ export function buildCsp(hashes) {
   ].join('; ');
 }
 
+/** The policy for those hashes as a meta tag, for a page whose address no header rule can name. */
+export function buildCspMeta(hashes) {
+  // buildCsp only lets sha256 hashes in, so the value holds no quote mark, "<", ">" or "&".
+  return `<meta http-equiv="Content-Security-Policy" content="${buildCsp(hashes)}">`;
+}
+
+// The tag exactly as buildCspMeta writes it, so a second run finds the first run's tag.
+const CSP_META = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/g;
+const HEAD_OPEN = /<head(?:\s[^>]*)?>/i;
+
+/**
+ * The page with its policy as the first thing in the head, so it is in force
+ * before the browser reads anything else there. A tag from an earlier run is
+ * replaced, never added to.
+ */
+export function addCspMeta(html, hashes) {
+  requireText(html, 'html');
+  const meta = buildCspMeta(hashes);
+  const page = html.replace(CSP_META, '');
+  const head = HEAD_OPEN.exec(page);
+  if (head === null) throw new Error('The page has no <head> to put its policy in');
+  const at = head.index + head[0].length;
+  return `${page.slice(0, at)}${meta}${page.slice(at)}`;
+}
+
 /** The address a visitor asks for, from a file path inside the export folder. */
 export function routeForFile(file) {
   requireText(file, 'file');
@@ -155,16 +198,14 @@ export function routeForFile(file) {
 /**
  * The text of the _headers file.
  *
- * The catch-all rule comes first and carries the fallback policy, which is
- * what an address with no page gets (the host answers those with 404.html, so
- * pass the 404 page's hashes). Each page rule then detaches that policy and
- * sets its own. Without the detach the host would join both values with a
- * comma, the browser would enforce both policies, and the fallback would block
- * the page's scripts.
+ * The catch-all rule carries the security headers every response gets and no
+ * policy. Each page rule names one exact address and sets that page's policy.
+ * So no address matches two rules that set a policy, and the host may apply
+ * the rules in any order. The page for an address with no page is not here:
+ * see addCspMeta.
  */
-export function buildHeadersFile({ pages, fallbackHashes } = {}) {
+export function buildHeadersFile({ pages } = {}) {
   if (!Array.isArray(pages)) throw new TypeError('pages must be an array');
-  if (!Array.isArray(fallbackHashes)) throw new TypeError('fallbackHashes must be an array');
 
   const seen = new Set();
   for (const page of pages) {
@@ -176,18 +217,11 @@ export function buildHeadersFile({ pages, fallbackHashes } = {}) {
     seen.add(page.route);
   }
 
-  const fallbackCsp = buildCsp(fallbackHashes);
   const rules = [
-    { path: CATCH_ALL, lines: [`Content-Security-Policy: ${fallbackCsp}`, ...SECURITY_HEADERS] },
+    { path: CATCH_ALL, lines: [...SECURITY_HEADERS] },
     ...pages
-      .map((page) => ({ route: page.route, csp: buildCsp(page.hashes) }))
-      // A page whose policy equals the fallback already gets it from the catch-all rule.
-      .filter((page) => page.csp !== fallbackCsp)
-      .sort((a, b) => (a.route < b.route ? -1 : a.route > b.route ? 1 : 0))
-      .map((page) => ({
-        path: page.route,
-        lines: ['! Content-Security-Policy', `Content-Security-Policy: ${page.csp}`],
-      })),
+      .map((page) => ({ path: page.route, lines: [`Content-Security-Policy: ${buildCsp(page.hashes)}`] }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
     ...CACHE_RULES,
   ];
 
@@ -221,26 +255,33 @@ async function htmlFiles(dir) {
     .map((entry) => join(entry.parentPath, entry.name));
 }
 
-/** Reads every exported page, writes <outDir>/_headers, and returns a summary. */
+/**
+ * Reads every exported page, writes <outDir>/_headers, puts the 404 page's
+ * policy into <outDir>/404.html, and returns a summary. Running it again on
+ * the same folder changes nothing.
+ */
 export async function writeHeaders(outDir) {
   const pages = [];
-  let fallbackHashes = null;
+  let notFound = null;
   for (const file of (await htmlFiles(outDir)).sort()) {
-    const hashes = inlineScriptHashes(await readFile(file, 'utf8'));
+    const html = await readFile(file, 'utf8');
+    const hashes = inlineScriptHashes(html);
     const route = routeForFile(relative(outDir, file));
-    // The host serves 404.html for any address with no page, so its policy is the fallback.
-    if (route === '/404.html') fallbackHashes = hashes;
+    // The host answers any address with no page with 404.html, under that address. No header rule can name it.
+    if (route === '/404.html') notFound = { file, html, hashes };
     else pages.push({ route, hashes });
   }
-  if (fallbackHashes === null) throw new Error(`No 404.html in ${outDir}. Run the build first.`);
-  await writeFile(join(outDir, '_headers'), buildHeadersFile({ pages, fallbackHashes }), 'utf8');
-  return { pages, fallbackHashes };
+  if (notFound === null) throw new Error(`No 404.html in ${outDir}. Run the build first.`);
+  const withPolicy = addCspMeta(notFound.html, notFound.hashes);
+  if (withPolicy !== notFound.html) await writeFile(notFound.file, withPolicy, 'utf8');
+  await writeFile(join(outDir, '_headers'), buildHeadersFile({ pages }), 'utf8');
+  return { pages, fallbackHashes: notFound.hashes };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const outDir = resolve(process.argv[2] ?? 'out');
   const { pages, fallbackHashes } = await writeHeaders(outDir);
   for (const page of pages) console.log(`${page.route}  ${page.hashes.length} inline script hashes`);
-  console.log(`(any other address)  ${fallbackHashes.length} inline script hashes`);
-  console.log(`Wrote ${join(outDir, '_headers')}`);
+  console.log(`(any other address)  ${fallbackHashes.length} inline script hashes, in a meta tag in 404.html`);
+  console.log(`Wrote ${join(outDir, '_headers')} and the policy in ${join(outDir, '404.html')}`);
 }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -6,6 +7,14 @@ import { DOCUMENT_404, MISSING_PAGES, SITE_PAGES, hydrated, watch } from './help
 // The exported site must run under the strict policy with nothing inline
 // allowed except scripts listed by hash. Checked on all ten pages and on two
 // addresses with no page.
+//
+// A page gets its policy in a response header, from the rule for its exact
+// address. An address with no page is answered with 404.html, which no rule
+// can name, so that page carries the same kind of policy in a meta tag, first
+// in its head.
+//
+// Runs against the local server, or against a deployed copy when
+// LIVE_BASE_URL is set (see playwright.config.ts).
 
 const OUT = join(process.cwd(), 'out');
 
@@ -13,6 +22,9 @@ const PAGES = [...SITE_PAGES.map((page) => ({ ...page, status: 200 })), ...MISSI
 
 const POLICY =
   /^default-src 'none'; script-src 'self'((?: 'sha256-[A-Za-z0-9+/]{43}=')*); style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests$/;
+
+// Any Content-Security-Policy meta tag, whatever its quoting or letter case. The first group is the policy.
+const META_POLICY = /<meta\s+http-equiv\s*=\s*["']?content-security-policy["']?\s+content\s*=\s*"([^"]*)"\s*\/?>/gi;
 
 function exportedHtmlFiles(): string[] {
   return readdirSync(OUT, { recursive: true, encoding: 'utf8' })
@@ -22,12 +34,21 @@ function exportedHtmlFiles(): string[] {
 
 for (const { path, status, bodyClass, heading } of PAGES) {
   test.describe(`${path}`, () => {
-    test('is served with exactly the approved policy, once', async ({ request }) => {
+    test(`is served with exactly the approved policy, once, ${status === 404 ? 'in a meta tag first in the head' : 'in a header'}`, async ({ request }) => {
       const response = await request.get(path);
       expect(response.status()).toBe(status);
-      const policies = response.headersArray().filter((h) => h.name.toLowerCase() === 'content-security-policy');
-      expect(policies).toHaveLength(1);
-      const policy = policies[0]!.value;
+      const inHeaders = response.headersArray().filter((h) => h.name.toLowerCase() === 'content-security-policy');
+      const html = await response.text();
+      const inMeta = [...html.matchAll(META_POLICY)].map((tag) => tag[1]!);
+      // One policy in all, in one place. Two would both be enforced.
+      expect(inHeaders).toHaveLength(status === 404 ? 0 : 1);
+      expect(inMeta).toHaveLength(status === 404 ? 1 : 0);
+      if (status === 404) {
+        // First in the head, so it is in force before the browser reads anything else there.
+        expect(html).toMatch(/<head(?:\s[^>]*)?><meta http-equiv="Content-Security-Policy" content="/i);
+        expect(html.indexOf('<meta http-equiv="Content-Security-Policy"')).toBeLessThan(html.search(/<script/i));
+      }
+      const policy = status === 404 ? inMeta[0]! : inHeaders[0]!.value;
       expect(policy).toMatch(POLICY);
       // A comma would mean two policies were joined and both are enforced.
       expect(policy).not.toContain(',');
@@ -139,8 +160,36 @@ test.describe('exported files', () => {
     for (const line of lines) expect(line.length).toBeLessThanOrEqual(2000);
     const rules = lines.filter((line) => line.startsWith('/'));
     expect(rules.length).toBeLessThanOrEqual(100);
-    // The catch-all, the ten pages in address order, then what a browser may keep for a year.
-    expect(rules).toEqual(['/*', ...SITE_PAGES.map((page) => page.path).sort(), '/_next/static/*', '/photos/*', '/fonts/*']);
+    // The catch-all, the ten pages and the two copies of the 404 page in address order, then what a browser may keep for a year.
+    const pages = [...SITE_PAGES.map((page) => page.path), '/404/', '/_not-found/'].sort();
+    expect(rules).toEqual(['/*', ...pages, '/_next/static/*', '/photos/*', '/fonts/*']);
+    // A policy is set only by a rule for one exact address, once, so no address can be given two, whatever
+    // order the host applies the rules in. Nothing is detached, because a detach only works in one order.
+    let rule = '';
+    const withPolicy: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith('/')) rule = line;
+      else if (/^\s+content-security-policy\s*:/i.test(line)) withPolicy.push(rule);
+      expect(line.trim().startsWith('!'), line).toBe(false);
+    }
+    expect(withPolicy).toEqual(pages);
+  });
+
+  test('404.html carries one policy, first in its head, that lists exactly its own inline scripts', () => {
+    const html = readFileSync(join(OUT, '404.html'), 'utf8');
+    const policies = [...html.matchAll(META_POLICY)].map((tag) => tag[1]!);
+    expect(policies).toHaveLength(1);
+    expect(policies[0]).toMatch(POLICY);
+    expect(html).toMatch(/<head(?:\s[^>]*)?><meta http-equiv="Content-Security-Policy" content="/i);
+    // Next.js writes these scripts with no type, so every script tag without a src is one the policy checks.
+    const inline = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((tag) => tag[1]!).filter((body) => body !== '');
+    expect(inline.length).toBeGreaterThan(0);
+    const inPage = [...new Set(inline.map((body) => `'sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}'`))].sort();
+    expect(POLICY.exec(policies[0]!)![1]!.trim().split(' ').sort()).toEqual(inPage);
+    // Every other exported page gets its policy from a header, so none of them has the tag.
+    for (const file of exportedHtmlFiles().filter((other) => other !== join(OUT, '404.html'))) {
+      expect([...readFileSync(file, 'utf8').matchAll(META_POLICY)], file).toHaveLength(0);
+    }
   });
 
   test('the headers file itself is not served', async ({ request }) => {

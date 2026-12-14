@@ -145,25 +145,27 @@ describe('headersFor', () => {
     expect(headersFor(parseHeadersFile('/stay/\n  X-A: 1\n'), '/')).toEqual({});
   });
 
-  it('gives every generated page exactly one policy, its own', () => {
+  it('gives every generated page exactly one policy, its own, and nothing else a policy', () => {
     const hash = (c) => `sha256-${c.repeat(43)}=`;
     const file = buildHeadersFile({
       pages: [
         { route: '/', hashes: [hash('a')] },
         { route: '/stay/', hashes: [hash('b')] },
       ],
-      fallbackHashes: [hash('z')],
     });
     const generated = parseHeadersFile(file);
     const csp = (path) => headersFor(generated, path)['Content-Security-Policy'];
     expect(csp('/')).toContain(hash('a'));
-    expect(csp('/')).not.toContain(hash('z'));
     expect(csp('/stay/')).toContain(hash('b'));
     expect(csp('/stay/')).not.toContain(hash('a'));
-    expect(csp('/no-such-page/')).toContain(hash('z'));
-    for (const path of ['/', '/stay/', '/no-such-page/', '/_next/static/a.js']) {
+    for (const path of ['/', '/stay/']) {
       expect(csp(path)).not.toContain(',');
       expect(csp(path).startsWith("default-src 'none'; script-src 'self'")).toBe(true);
+    }
+    // An address with no page is answered with 404.html, which carries its policy in a meta tag.
+    for (const path of ['/no-such-page/', '/_next/static/a.js']) {
+      expect(csp(path)).toBeUndefined();
+      expect(headersFor(generated, path)['X-Frame-Options']).toBe('DENY');
     }
   });
 });

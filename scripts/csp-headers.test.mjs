@@ -1,14 +1,21 @@
 import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   LIMITS,
+  addCspMeta,
   buildCsp,
+  buildCspMeta,
   buildHeadersFile,
   extractInlineScripts,
   hashScript,
   inlineScriptHashes,
   routeForFile,
+  writeHeaders,
 } from './csp-headers.mjs';
+import { headersFor, parseHeadersFile } from './serve.mjs';
 
 const sha = (text) => `sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}`;
 const fakeHash = (n) => sha(`script ${n}`);
@@ -187,7 +194,7 @@ describe('buildHeadersFile', () => {
     { route: '/stay/', hashes: [fakeHash(3)] },
   ];
   const fallbackHashes = [fakeHash(9)];
-  const text = () => buildHeadersFile({ pages, fallbackHashes });
+  const text = () => buildHeadersFile({ pages });
   const blocks = (file) =>
     file
       .split('\n')
@@ -198,11 +205,11 @@ describe('buildHeadersFile', () => {
         return all;
       }, []);
 
-  it('starts with a catch-all rule carrying the fallback policy and the fixed security headers', () => {
+  it('starts with a catch-all rule carrying the seven fixed security headers and no policy', () => {
     const [first] = blocks(text());
     expect(first.path).toBe('/*');
+    expect(first.lines.filter((line) => /content-security-policy/i.test(line))).toEqual([]);
     expect(first.lines).toEqual([
-      `Content-Security-Policy: ${buildCsp(fallbackHashes)}`,
       'X-Content-Type-Options: nosniff',
       'X-Frame-Options: DENY',
       'Referrer-Policy: strict-origin-when-cross-origin',
@@ -213,23 +220,49 @@ describe('buildHeadersFile', () => {
     ]);
   });
 
-  it('gives each page its own policy, replacing the fallback rather than adding to it', () => {
+  it('gives each page its own policy and nothing else', () => {
     const all = blocks(text());
-    expect(all.find((b) => b.path === '/').lines).toEqual([
-      '! Content-Security-Policy',
-      `Content-Security-Policy: ${buildCsp(pages[0].hashes)}`,
-    ]);
-    expect(all.find((b) => b.path === '/stay/').lines).toEqual([
-      '! Content-Security-Policy',
-      `Content-Security-Policy: ${buildCsp(pages[1].hashes)}`,
-    ]);
+    expect(all.find((b) => b.path === '/').lines).toEqual([`Content-Security-Policy: ${buildCsp(pages[0].hashes)}`]);
+    expect(all.find((b) => b.path === '/stay/').lines).toEqual([`Content-Security-Policy: ${buildCsp(pages[1].hashes)}`]);
   });
 
-  it('puts every page rule after the catch-all, because a detach only removes what came before', () => {
-    const paths = blocks(text()).map((b) => b.path);
-    expect(paths.indexOf('/*')).toBe(0);
-    expect(paths.indexOf('/')).toBeGreaterThan(0);
-    expect(paths.indexOf('/stay/')).toBeGreaterThan(0);
+  it('sets a policy in page rules only, one each, so no address can match two', () => {
+    const withPolicy = blocks(text()).filter((b) => b.lines.some((line) => /^content-security-policy/i.test(line)));
+    expect(withPolicy.map((b) => b.path)).toEqual(['/', '/stay/']);
+    for (const block of withPolicy) expect(block.path).not.toContain('*');
+  });
+
+  it('writes no detach line anywhere', () => {
+    for (const line of text().split('\n')) expect(line.trim().startsWith('!'), line).toBe(false);
+    expect(text()).not.toContain('!');
+  });
+
+  it('gives every address the same headers whatever order the host applies the rules in, and never two policies', () => {
+    const rules = parseHeadersFile(text());
+    const orders = {
+      'file order': rules,
+      'reversed order': [...rules].reverse(),
+      'sorted-path order': [...rules].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+    };
+    // In sorted-path order "/" comes before "/*", which is the order that broke the live home page.
+    expect(orders['sorted-path order'].map((rule) => rule.path).slice(0, 2)).toEqual(['/', '/*']);
+
+    const expected = { '/': buildCsp(pages[0].hashes), '/stay/': buildCsp(pages[1].hashes), '/no-such-page/': undefined };
+    for (const [path, policy] of Object.entries(expected)) {
+      const inFileOrder = headersFor(rules, path);
+      for (const [name, ordered] of Object.entries(orders)) {
+        const headers = headersFor(ordered, path);
+        const where = `${path} in ${name}`;
+        expect(headers, where).toEqual(inFileOrder);
+        expect(headers['Content-Security-Policy'], where).toBe(policy);
+        // Two policies joined by the host would show as a comma and a second default-src.
+        const policies = (headers['Content-Security-Policy'] ?? '').match(/default-src/g) ?? [];
+        expect(policies.length, where).toBeLessThanOrEqual(1);
+        expect(headers['Content-Security-Policy'] ?? '', where).not.toContain(',');
+        expect(headers['X-Frame-Options'], where).toBe('DENY');
+        expect(Object.keys(headers).length, where).toBe(policy === undefined ? 7 : 8);
+      }
+    }
   });
 
   it.each([['/_next/static/*'], ['/photos/*'], ['/fonts/*']])('tells browsers to keep the files under %s for a year', (path) => {
@@ -244,7 +277,7 @@ describe('buildHeadersFile', () => {
   });
 
   it('writes pages in a stable order whatever order they arrive in', () => {
-    const reversed = buildHeadersFile({ pages: [...pages].reverse(), fallbackHashes });
+    const reversed = buildHeadersFile({ pages: [...pages].reverse() });
     expect(reversed).toBe(text());
   });
 
@@ -277,37 +310,34 @@ describe('buildHeadersFile', () => {
     while (lineLength(fits + 1) <= LIMITS.maxLineLength) fits += 1;
     expect(fits).toBeGreaterThan(20);
     const page = (count) => [{ route: '/', hashes: Array.from({ length: count }, (_, i) => fakeHash(i)) }];
-    expect(() => buildHeadersFile({ pages: page(fits), fallbackHashes: [] })).not.toThrow();
-    expect(() => buildHeadersFile({ pages: page(fits + 1), fallbackHashes: [] })).toThrow(/2000|line/i);
+    expect(() => buildHeadersFile({ pages: page(fits) })).not.toThrow();
+    expect(() => buildHeadersFile({ pages: page(fits + 1) })).toThrow(/2000|line/i);
   });
 
   it('names the page when a line is too long', () => {
     const hashes = Array.from({ length: 60 }, (_, i) => fakeHash(i));
-    expect(() => buildHeadersFile({ pages: [{ route: '/stay/', hashes }], fallbackHashes: [] })).toThrow('/stay/');
+    expect(() => buildHeadersFile({ pages: [{ route: '/stay/', hashes }] })).toThrow('/stay/');
   });
 
   it('accepts exactly 100 rules and refuses 101', () => {
     // Four rules are fixed: the catch-all, and one cache rule each for build files, photos and fonts.
     const many = (count) => Array.from({ length: count }, (_, i) => ({ route: `/p${i}/`, hashes: [] }));
-    const ok = buildHeadersFile({ pages: many(LIMITS.maxRules - 4), fallbackHashes });
+    const ok = buildHeadersFile({ pages: many(LIMITS.maxRules - 4) });
     expect(blocks(ok)).toHaveLength(LIMITS.maxRules);
-    expect(() => buildHeadersFile({ pages: many(LIMITS.maxRules - 3), fallbackHashes })).toThrow(/100|rules/i);
+    expect(() => buildHeadersFile({ pages: many(LIMITS.maxRules - 3) })).toThrow(/100|rules/i);
   });
 
-  it('writes no rule for a page whose policy is the same as the fallback', () => {
-    // The export holds copies of the 404 page (404/index.html, _not-found/index.html).
+  it('writes a rule for every page, the copies of the 404 page included', () => {
+    // The export holds copies of the 404 page (404/index.html, _not-found/index.html). They are asked for by
+    // their own address, so they need a header like any page.
     const withCopies = [...pages, { route: '/404/', hashes: [...fallbackHashes] }, { route: '/_not-found/', hashes: [...fallbackHashes] }];
-    expect(buildHeadersFile({ pages: withCopies, fallbackHashes })).toBe(text());
-  });
-
-  it('still writes a page that differs from the fallback only in hash order', () => {
-    const [a, b] = [fakeHash(1), fakeHash(2)];
-    const file = buildHeadersFile({ pages: [{ route: '/', hashes: [b, a] }], fallbackHashes: [a, b] });
-    expect(blocks(file).map((block) => block.path)).toEqual(['/*', '/', '/_next/static/*', '/photos/*', '/fonts/*']);
+    const all = blocks(buildHeadersFile({ pages: withCopies }));
+    expect(all.map((b) => b.path)).toEqual(['/*', '/', '/404/', '/_not-found/', '/stay/', '/_next/static/*', '/photos/*', '/fonts/*']);
+    expect(all.find((b) => b.path === '/404/').lines).toEqual([`Content-Security-Policy: ${buildCsp(fallbackHashes)}`]);
   });
 
   it('works with no pages at all', () => {
-    const file = buildHeadersFile({ pages: [], fallbackHashes: [] });
+    const file = buildHeadersFile({ pages: [] });
     expect(blocks(file).map((b) => b.path)).toEqual(['/*', '/_next/static/*', '/photos/*', '/fonts/*']);
   });
 
@@ -316,19 +346,179 @@ describe('buildHeadersFile', () => {
       { route: '/', hashes: [] },
       { route: '/', hashes: [] },
     ];
-    expect(() => buildHeadersFile({ pages: twice, fallbackHashes: [] })).toThrow(/duplicate/i);
+    expect(() => buildHeadersFile({ pages: twice })).toThrow(/duplicate/i);
   });
 
   it('refuses addresses that would change the meaning of the file', () => {
     for (const route of ['stay/', '/*', '/stay/*', '/:name/', '/a b/', '/a\nb/', '# /', '', null]) {
-      expect(() => buildHeadersFile({ pages: [{ route, hashes: [] }], fallbackHashes: [] })).toThrow();
+      expect(() => buildHeadersFile({ pages: [{ route, hashes: [] }] })).toThrow();
     }
   });
 
   it('rejects missing or malformed input', () => {
     expect(() => buildHeadersFile()).toThrow(TypeError);
-    expect(() => buildHeadersFile({ pages: null, fallbackHashes: [] })).toThrow(TypeError);
-    expect(() => buildHeadersFile({ pages: [], fallbackHashes: null })).toThrow(TypeError);
-    expect(() => buildHeadersFile({ pages: [{ route: '/' }], fallbackHashes: [] })).toThrow(TypeError);
+    expect(() => buildHeadersFile({ pages: null })).toThrow(TypeError);
+    expect(() => buildHeadersFile({})).toThrow(TypeError);
+    expect(() => buildHeadersFile({ pages: [{ route: '/' }] })).toThrow(TypeError);
+  });
+});
+
+describe('buildCspMeta', () => {
+  it('is one meta tag holding exactly the policy for those hashes', () => {
+    const hashes = [fakeHash(1), fakeHash(2)];
+    expect(buildCspMeta(hashes)).toBe(`<meta http-equiv="Content-Security-Policy" content="${buildCsp(hashes)}">`);
+  });
+
+  it('holds nothing that could end the attribute or the tag early', () => {
+    const content = /^<meta http-equiv="Content-Security-Policy" content="([^"]*)">$/.exec(buildCspMeta([fakeHash(1)]))[1];
+    for (const banned of ['"', '<', '>', '&', '\n']) expect(content).not.toContain(banned);
+    expect(content).not.toContain('unsafe');
+  });
+
+  it('rejects anything that is not a sha256 hash', () => {
+    expect(() => buildCspMeta(['"><script>x()</script>'])).toThrow();
+    expect(() => buildCspMeta(null)).toThrow(TypeError);
+  });
+});
+
+describe('addCspMeta', () => {
+  const hashes = [fakeHash(1)];
+  const page = '<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/><title>x</title></head><body><script>a()</script></body></html>';
+  const metas = (html) => html.match(/<meta[^>]*http-equiv\s*=\s*["']?content-security-policy[^>]*>/gi) ?? [];
+
+  it('puts the policy first in the head, before anything else there', () => {
+    const out = addCspMeta(page, hashes);
+    expect(out).toBe(page.replace('<head>', `<head>${buildCspMeta(hashes)}`));
+    expect(out.indexOf(buildCspMeta(hashes))).toBe(out.indexOf('<head>') + '<head>'.length);
+  });
+
+  it('changes nothing else in the page', () => {
+    expect(addCspMeta(page, hashes).replace(buildCspMeta(hashes), '')).toBe(page);
+  });
+
+  it('adds no second tag when run again', () => {
+    const once = addCspMeta(page, hashes);
+    const twice = addCspMeta(once, hashes);
+    expect(twice).toBe(once);
+    expect(metas(twice)).toHaveLength(1);
+    expect(addCspMeta(addCspMeta(twice, hashes), hashes)).toBe(once);
+  });
+
+  it('replaces an older policy of its own with the new one', () => {
+    const old = addCspMeta(page, [fakeHash(7), fakeHash(8)]);
+    const out = addCspMeta(old, hashes);
+    expect(out).toBe(addCspMeta(page, hashes));
+    expect(metas(out)).toHaveLength(1);
+    expect(out).not.toContain(fakeHash(7));
+  });
+
+  it('finds a head tag with attributes or capital letters', () => {
+    expect(addCspMeta('<html><HEAD data-x="1"><title>x</title></HEAD></html>', hashes)).toBe(
+      `<html><HEAD data-x="1">${buildCspMeta(hashes)}<title>x</title></HEAD></html>`,
+    );
+  });
+
+  it('is not fooled by a header element or by the word head in the text', () => {
+    const html = '<html><head></head><body><header>head <head></header></body></html>';
+    expect(addCspMeta(html, hashes)).toBe(html.replace('<head>', `<head>${buildCspMeta(hashes)}`));
+    expect(() => addCspMeta('<html><body><header>x</header></body></html>', hashes)).toThrow(/head/i);
+  });
+
+  it('refuses a page with no head rather than leave it without a policy', () => {
+    expect(() => addCspMeta('<p>no head</p>', hashes)).toThrow(/head/i);
+    expect(() => addCspMeta('', hashes)).toThrow(/head/i);
+  });
+
+  it('rejects anything that is not text, and bad hashes', () => {
+    expect(() => addCspMeta(null, hashes)).toThrow(TypeError);
+    expect(() => addCspMeta(page, ['nope'])).toThrow();
+    expect(() => addCspMeta(page, null)).toThrow(TypeError);
+  });
+});
+
+describe('writeHeaders', () => {
+  const html = (...scripts) =>
+    `<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/><script src="/_next/static/a.js" async=""></script></head><body>${scripts
+      .map((body) => `<script>${body}</script>`)
+      .join('')}</body></html>`;
+  const notFound = html('nf(1)', 'nf(2)');
+
+  async function withExport(run) {
+    const dir = await mkdtemp(join(tmpdir(), 'csp-headers-'));
+    try {
+      await mkdir(join(dir, 'stay'));
+      await mkdir(join(dir, '404'));
+      await writeFile(join(dir, 'index.html'), html('home(1)', 'home(2)', 'home(3)'));
+      await writeFile(join(dir, 'stay', 'index.html'), html('stay(1)'));
+      await writeFile(join(dir, '404', 'index.html'), notFound);
+      await writeFile(join(dir, '404.html'), notFound);
+      return await run(dir);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+  const read = (dir, ...file) => readFile(join(dir, ...file), 'utf8');
+  const metaPolicies = (page) => [...page.matchAll(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/g)].map((m) => m[1]);
+
+  it('gives 404.html a policy of its own, first in the head, listing exactly its own inline scripts', async () => {
+    await withExport(async (dir) => {
+      await writeHeaders(dir);
+      const page = await read(dir, '404.html');
+      const policies = metaPolicies(page);
+      expect(policies).toHaveLength(1);
+      const listed = [...policies[0].matchAll(/'(sha256-[^']+)'/g)].map((m) => m[1]);
+      expect(listed).toEqual([sha('nf(1)'), sha('nf(2)')]);
+      // The same hashes read back out of the page as it now stands.
+      expect(listed).toEqual(inlineScriptHashes(page));
+      expect(policies[0]).toBe(buildCsp(inlineScriptHashes(page)));
+      expect(page.startsWith('<!DOCTYPE html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="')).toBe(true);
+      expect(page.replace(buildCspMeta(listed), '')).toBe(notFound);
+    });
+  });
+
+  it('adds no second tag and changes no byte when the build step runs again', async () => {
+    await withExport(async (dir) => {
+      const first = await writeHeaders(dir);
+      const [page1, headers1] = [await read(dir, '404.html'), await read(dir, '_headers')];
+      const second = await writeHeaders(dir);
+      await writeHeaders(dir);
+      const [page3, headers3] = [await read(dir, '404.html'), await read(dir, '_headers')];
+      expect(page3).toBe(page1);
+      expect(headers3).toBe(headers1);
+      expect(metaPolicies(page3)).toHaveLength(1);
+      expect(second).toEqual(first);
+    });
+  });
+
+  it('leaves every other page as the build wrote it', async () => {
+    await withExport(async (dir) => {
+      await writeHeaders(dir);
+      expect(await read(dir, 'index.html')).toBe(html('home(1)', 'home(2)', 'home(3)'));
+      expect(await read(dir, '404', 'index.html')).toBe(notFound);
+    });
+  });
+
+  it('writes a headers file with a rule for each page, none for 404.html, and no policy on the catch-all', async () => {
+    await withExport(async (dir) => {
+      const summary = await writeHeaders(dir);
+      const rules = parseHeadersFile(await read(dir, '_headers'));
+      expect(rules.map((rule) => rule.path)).toEqual(['/*', '/', '/404/', '/stay/', '/_next/static/*', '/photos/*', '/fonts/*']);
+      expect(headersFor(rules, '/')['Content-Security-Policy']).toBe(buildCsp([sha('home(1)'), sha('home(2)'), sha('home(3)')]));
+      expect(headersFor(rules, '/404/')['Content-Security-Policy']).toBe(buildCsp([sha('nf(1)'), sha('nf(2)')]));
+      expect(headersFor(rules, '/no-such-page/')['Content-Security-Policy']).toBeUndefined();
+      expect(headersFor(rules, '/404.html')['Content-Security-Policy']).toBeUndefined();
+      expect(summary.fallbackHashes).toEqual([sha('nf(1)'), sha('nf(2)')]);
+      expect(summary.pages.map((page) => page.route).sort()).toEqual(['/', '/404/', '/stay/']);
+    });
+  });
+
+  it('stops when the export has no 404.html', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'csp-headers-'));
+    try {
+      await writeFile(join(dir, 'index.html'), html('home(1)'));
+      await expect(writeHeaders(dir)).rejects.toThrow(/404\.html/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
