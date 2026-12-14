@@ -195,7 +195,7 @@ describe('buildHeadersFile', () => {
     { route: '/', hashes: [fakeHash(1), fakeHash(2)] },
     { route: '/stay/', hashes: [fakeHash(3)] },
   ];
-  const fallbackHashes = [fakeHash(9)];
+  const notFoundHashes = [fakeHash(9)];
   const text = () => buildHeadersFile({ pages });
   const blocks = (file) =>
     file
@@ -332,10 +332,10 @@ describe('buildHeadersFile', () => {
   it('writes a rule for every page, the copies of the 404 page included', () => {
     // The export holds copies of the 404 page (404/index.html, _not-found/index.html). They are asked for by
     // their own address, so they need a header like any page.
-    const withCopies = [...pages, { route: '/404/', hashes: [...fallbackHashes] }, { route: '/_not-found/', hashes: [...fallbackHashes] }];
+    const withCopies = [...pages, { route: '/404/', hashes: [...notFoundHashes] }, { route: '/_not-found/', hashes: [...notFoundHashes] }];
     const all = blocks(buildHeadersFile({ pages: withCopies }));
     expect(all.map((b) => b.path)).toEqual(['/*', '/', '/404/', '/_not-found/', '/stay/', '/_next/static/*', '/photos/*', '/fonts/*']);
-    expect(all.find((b) => b.path === '/404/').lines).toEqual([`Content-Security-Policy: ${buildCsp(fallbackHashes)}`]);
+    expect(all.find((b) => b.path === '/404/').lines).toEqual([`Content-Security-Policy: ${buildCsp(notFoundHashes)}`]);
   });
 
   it('works with no pages at all', () => {
@@ -560,7 +560,7 @@ describe('writeHeaders', () => {
       expect(headersFor(rules, '/404/')['Content-Security-Policy']).toBe(buildCsp([sha('nf(1)'), sha('nf(2)')]));
       expect(headersFor(rules, '/no-such-page/')['Content-Security-Policy']).toBeUndefined();
       expect(headersFor(rules, '/404.html')['Content-Security-Policy']).toBeUndefined();
-      expect(summary.fallbackHashes).toEqual([sha('nf(1)'), sha('nf(2)')]);
+      expect(summary.notFoundHashes).toEqual([sha('nf(1)'), sha('nf(2)')]);
       expect(summary.pages.map((page) => page.route).sort()).toEqual(['/', '/404/', '/stay/']);
     });
   });

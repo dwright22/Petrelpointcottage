@@ -8,7 +8,10 @@
 // https://developers.cloudflare.com/pages/configuration/headers/ (read 2026-12-08)
 //
 // It is a stand-in, not the real host. Placeholders and absolute URLs in
-// _headers are refused rather than guessed at.
+// _headers are refused rather than guessed at. The live Cloudflare host did
+// NOT behave like this stand-in on 2026-12-14: on "/" the "! Name" detach did
+// not hold and the page got two policies. So no rule here may depend on the
+// order rules apply in; scripts/csp-headers.mjs gives each address one rule.
 
 import { createReadStream, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';

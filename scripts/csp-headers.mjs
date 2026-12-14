@@ -293,13 +293,13 @@ export async function writeHeaders(outDir) {
   const withPolicy = addCspMeta(notFound.html, notFound.hashes);
   if (withPolicy !== notFound.html) await writeFile(notFound.file, withPolicy, 'utf8');
   await writeFile(join(outDir, '_headers'), buildHeadersFile({ pages }), 'utf8');
-  return { pages, fallbackHashes: notFound.hashes };
+  return { pages, notFoundHashes: notFound.hashes };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const outDir = resolve(process.argv[2] ?? 'out');
-  const { pages, fallbackHashes } = await writeHeaders(outDir);
+  const { pages, notFoundHashes } = await writeHeaders(outDir);
   for (const page of pages) console.log(`${page.route}  ${page.hashes.length} inline script hashes`);
-  console.log(`(any other address)  ${fallbackHashes.length} inline script hashes, in a meta tag in 404.html`);
+  console.log(`(any other address)  ${notFoundHashes.length} inline script hashes, in a meta tag in 404.html`);
   console.log(`Wrote ${join(outDir, '_headers')} and the policy in ${join(outDir, '404.html')}`);
 }
